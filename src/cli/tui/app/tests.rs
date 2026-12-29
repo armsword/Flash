@@ -107,3 +107,28 @@ fn history_restores_visible_pairs_but_does_not_arm_prior_checks() -> Result<()> 
     assert_eq!(app.repo()?.read(&id, None)?.len(), 3);
     Ok(())
 }
+
+#[test]
+#[ignore = "manual redraw benchmark"]
+fn long_transcript() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = app(tmp.path())?;
+    let mut term = Terminal::new(TestBackend::new(96, 30))?;
+    for i in 0..80 {
+        app.rows.push(Message::User(format!("Question {i}")));
+        app.rows.push(Message::Answer(
+            "## Review\n\n- Read **src/lib.rs**. 检查过程中注意这些边界条件。\n".repeat(12),
+        ));
+    }
+    term.draw(|f| app.draw(f))?;
+    let start = Instant::now();
+    for _ in 0..16 {
+        app.input(key(K::Char('中')));
+        term.draw(|f| app.draw(f))?;
+    }
+    eprintln!(
+        "96 × 30 · 80 turns · {} ms/frame",
+        start.elapsed().as_secs_f64() * 1000.0 / 16.0
+    );
+    Ok(())
+}

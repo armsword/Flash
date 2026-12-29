@@ -33,6 +33,7 @@ pub struct App {
     pub mode: Mode,
     pub editor: Editor,
     pub rows: Vec<Message>,
+    pub rendered: super::transcript::Layout,
     pub busy: Option<Busy>,
     pub scroll: usize,
     pub hint: String,
@@ -92,6 +93,7 @@ impl App {
             mode: Mode::Propose,
             editor: Editor::default(),
             rows: vec![],
+            rendered: Default::default(),
             busy: None,
             scroll: 0,
             hint: String::new(),
@@ -119,6 +121,7 @@ impl App {
         self.applied.clear();
         self.origin = None;
         self.rows.clear();
+        self.rendered = Default::default();
         self.previous.clear();
         self.recall = None;
         self.saved_input.clear();

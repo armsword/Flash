@@ -1,8 +1,4 @@
-use super::{
-    app::App,
-    style::*,
-    transcript::{self, span},
-};
+use super::{app::App, style::*, transcript::span};
 use flash::run::Mode;
 use ratatui::{Frame, layout::Rect, text::Line};
 use unicode_width::UnicodeWidthStr;
@@ -92,15 +88,10 @@ impl App {
                 self.welcome(f, rect);
             }
         } else {
-            let mut rows = vec![];
-            for message in &self.rows {
-                transcript::row(&mut rows, message, rect.width);
-            }
-            if let Some(busy) = &self.busy
-                && !busy.partial.is_empty()
-            {
-                transcript::answer(&mut rows, &busy.partial, rect.width);
-            }
+            let partial = self.busy.as_ref().map_or("", |b| b.partial.as_str());
+            let rows = self
+                .rendered
+                .update(&self.rows, partial, rect.width, &mut self.scroll);
             self.scroll = self
                 .scroll
                 .min(rows.len().saturating_sub(rect.height as usize));

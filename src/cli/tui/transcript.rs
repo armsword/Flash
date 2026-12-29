@@ -112,3 +112,87 @@ pub fn row(out: &mut Vec<Row>, message: &Message, w: u16) {
         }
     }
 }
+
+/// Committed messages are immutable. Reflow them only on resize. Replace
+/// the transient tail in place without adding it twice on completion.
+#[derive(Default)]
+pub struct Layout {
+    width: u16,
+    count: usize,
+    committed: usize,
+    tail: String,
+    lines: Vec<Row>,
+}
+
+impl Layout {
+    pub fn update(
+        &mut self,
+        messages: &[Message],
+        partial: &str,
+        width: u16,
+        scroll: &mut usize,
+    ) -> &[Row] {
+        if self.width != width || messages.len() < self.count {
+            *self = Self {
+                width,
+                ..Self::default()
+            };
+        }
+        if messages.len() == self.count && self.tail == partial {
+            return &self.lines;
+        }
+        let old_height = self.lines.len();
+        self.lines.truncate(self.committed);
+        for message in &messages[self.count..] {
+            row(&mut self.lines, message, width);
+        }
+        self.committed = self.lines.len();
+        self.count = messages.len();
+        self.tail.clear();
+        if !partial.is_empty() {
+            self.tail.push_str(partial);
+            answer(&mut self.lines, partial, width);
+        }
+        if *scroll != 0 {
+            // A reader above the live edge keeps the same message on screen.
+            *scroll = scroll
+                .saturating_add(self.lines.len())
+                .saturating_sub(old_height);
+        }
+        &self.lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn live_text_is_replaced_and_scroll_position_is_stable() {
+        let mut layout = Layout::default();
+        let mut messages = vec![Message::User("User".into())];
+        let mut scroll = 0;
+        let n = layout.update(&messages, "partial", 48, &mut scroll).len();
+        scroll = 1;
+        let m = layout
+            .update(&messages, "partial\nmore", 48, &mut scroll)
+            .len();
+        assert_eq!(n + 1, m);
+        assert_eq!(scroll, 2);
+        messages.push(Message::Answer("new answer".into()));
+        let final_lines = layout.update(&messages, "", 48, &mut scroll);
+        let visible = final_lines
+            .iter()
+            .map(|row| row.to_string())
+            .collect::<String>();
+        assert!(!visible.contains("partial"));
+        assert_eq!(visible.matches("new answer").count(), 1);
+        assert_eq!(scroll, 1);
+        assert_eq!(layout.update(&messages, "", 48, &mut scroll).len(), n);
+        assert!(
+            layout
+                .update(&messages, "", 12, &mut scroll)
+                .iter()
+                .all(|row| row.width() <= 12)
+        );
+    }
+}
