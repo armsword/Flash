@@ -1,9 +1,9 @@
 [package]
 name = "flash"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
-description = "A local coding agent harness for reviewable, reversible changes"
+description = "An interactive terminal coding agent with reviewable, reversible changes"
 license = "Apache-2.0"
 repository = "https://github.com/armsword/Flash"
 publish = false
