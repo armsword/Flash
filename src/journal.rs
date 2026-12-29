@@ -26,8 +26,25 @@ pub fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+// A concurrent fork can briefly inherit an open file description before
+// exec closes it. Explicit unlock prevents a stale lock on the next open.
+pub(crate) struct WriterLock(File);
+
+impl WriterLock {
+    pub(crate) fn acquire(file: File) -> Result<Self> {
+        file.try_lock()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub struct Journal<E> {
-    file: File,
+    file: WriterLock,
     records: Vec<Record<E>>,
     last: blake3::Hash,
     poisoned: bool,
@@ -92,12 +109,13 @@ impl<E: DeserializeOwned + Serialize> Journal<E> {
             .create_new(create)
             .mode(0o600)
             .open(path)?;
-        file.try_lock().context("run is already active")?;
+        let lock = WriterLock::acquire(file).context("run is already active")?;
+        let file = &lock.0;
         let History {
             records,
             last,
             committed,
-        } = read_history(&file)?;
+        } = read_history(file)?;
         if file.metadata()?.len() != committed {
             file.set_len(committed)?;
             file.sync_all()?;
@@ -106,7 +124,7 @@ impl<E: DeserializeOwned + Serialize> Journal<E> {
             File::open(parent)?.sync_all()?;
         }
         Ok(Self {
-            file,
+            file: lock,
             records,
             last,
             poisoned: false,
@@ -133,8 +151,8 @@ impl<E: DeserializeOwned + Serialize> Journal<E> {
         let hash = chain(self.last, json.as_bytes());
         let line = format!("{hash}\t{json}\n");
         self.poisoned = true;
-        self.file.write_all(line.as_bytes())?;
-        self.file.sync_data()?;
+        self.file.0.write_all(line.as_bytes())?;
+        self.file.0.sync_data()?;
         self.poisoned = false;
         self.last = hash;
         self.records.push(record);
@@ -149,6 +167,17 @@ mod tests {
     use tempfile::tempdir;
 
     type Log = Journal<String>;
+
+    #[test]
+    fn closing_a_writer_releases_the_lock_even_with_a_duplicate_fd() -> Result<()> {
+        let tmp = tempdir()?;
+        let path = tmp.path().join("log");
+        let log = Log::open(&path, true)?;
+        let _duplicate = log.file.0.try_clone()?;
+        drop(log);
+        Log::open(&path, false)?;
+        Ok(())
+    }
 
     #[test]
     fn readers_ignore_a_torn_tail_and_one_writer_repairs_it() -> Result<()> {

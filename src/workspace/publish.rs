@@ -37,7 +37,7 @@ impl Store {
             .create(true)
             .append(true)
             .open(self.0.join("publish.lock"))?;
-        lock.try_lock()
+        let _guard = crate::journal::WriterLock::acquire(lock)
             .context("another publication is in progress")?;
         validate(from)?;
         validate(to)?;
