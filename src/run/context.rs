@@ -1,4 +1,4 @@
-use super::{Event, Item, Mode, State};
+use super::{Event, Item, Mode, Output, State};
 use crate::{
     tools::clip,
     workspace::{Store, Tree, changed},
@@ -7,6 +7,7 @@ use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 
 const SYSTEM: &str = include_str!("system.txt");
+const RESULT_LIMIT: usize = 16 * 1024;
 
 pub struct Prompt {
     pub messages: Vec<Value>,
@@ -16,6 +17,15 @@ pub struct Prompt {
 
 fn size(value: &Value) -> Result<usize> {
     Ok(serde_json::to_vec(value)?.len() + 1)
+}
+
+fn result_message(output: &Output, limit: usize) -> Value {
+    let text = clip(&output.text, limit);
+    if let Some(id) = &output.id {
+        json!({"role":"tool","tool_call_id":id,"content":text})
+    } else {
+        json!({"role":"user","content":format!("Automatic verification failed. Repair the proposal and try again.\n{text}")})
+    }
 }
 
 // The latest note supersedes earlier guidance. Keep it at the point where
@@ -84,6 +94,7 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
         .filter(|e| matches!(e.event, Event::Assistant { .. }))
         .count();
     let mut outputs = vec![];
+    let mut latest = vec![];
     for record in records.iter().rev() {
         match &record.event {
             Event::Result { output } => outputs.push(output),
@@ -107,20 +118,21 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
                     group.push(resume);
                 }
                 for output in outputs.drain(..).rev() {
-                    let text = clip(&output.text, 16 * 1024);
-                    let msg = if let Some(id) = &output.id {
-                        json!({"role":"tool","tool_call_id":id,"content":text})
-                    } else {
-                        json!({"role":"user","content":format!("Automatic verification failed. Repair the proposal and try again.\n{text}")})
-                    };
+                    if groups.is_empty() {
+                        latest.push(output);
+                    }
+                    let msg = result_message(output, RESULT_LIMIT);
                     bytes += size(&msg)?;
                     group.push(msg);
                 }
-                if bytes > remaining {
+                if bytes > remaining && !groups.is_empty() {
                     break;
                 }
-                remaining -= bytes;
+                remaining = remaining.saturating_sub(bytes);
                 groups.push(group);
+                if remaining == 0 {
+                    break;
+                }
             }
             _ => {}
         }
@@ -131,6 +143,7 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     let mut omitted = total - groups.len();
     let mut group_lengths = groups.iter().map(Vec::len).collect::<Vec<_>>();
     let note = guidance(records);
+    let mut limit = RESULT_LIMIT;
     messages.extend(groups.into_iter().rev().flatten());
     loop {
         if omitted > 0 || spec.parent.is_some() {
@@ -165,6 +178,16 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
         if let Some(index) = note_index {
             messages.remove(index);
         }
+        // An entire batch of reads can exceed even an empty history.
+        // Retain every call and its result, reducing the result excerpts
+        // together. Always re-clip the original so byte counts stay exact.
+        if group_lengths.len() == 1 && !latest.is_empty() && limit > 256 {
+            limit /= 2;
+            for (message, output) in messages[3..].iter_mut().zip(&latest) {
+                *message = result_message(output, limit);
+            }
+            continue;
+        }
         let len = group_lengths
             .pop()
             .ok_or_else(|| anyhow::anyhow!("context budget exceeded by pinned instructions"))?;
@@ -176,11 +199,67 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        model::Response,
-        run::{Output, fixture},
-        tools::Call,
-    };
+    use crate::{model::Response, run::fixture, tools::Call};
+
+    #[test]
+    fn oversized_latest_batch_retains_each_result_in_order() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let tree = Tree::new();
+        let calls: Vec<_> = (0..16)
+            .map(|i| Call {
+                id: format!("read-{i}"),
+                name: "read".into(),
+                arguments: json!({"path":format!("src/{i}.rs")}).to_string(),
+            })
+            .collect();
+        let mut events = vec![
+            Event::Started {
+                spec: Box::new(fixture()),
+            },
+            Event::Assistant {
+                reply: Response::new(String::new(), calls.clone()),
+                elapsed_ms: 1,
+            },
+        ];
+        for call in calls {
+            events.push(Event::Result {
+                output: Output {
+                    id: Some(call.id),
+                    ok: true,
+                    text: format!("head {} tail", "中\n\"".repeat(3000)),
+                    tree: "tree-1".into(),
+                    check: None,
+                },
+            });
+        }
+        events.push(Event::Resumed {
+            extra_requests: 1,
+            retry_check: false,
+            note: Some("Use the last file.".into()),
+        });
+        let log = events
+            .into_iter()
+            .enumerate()
+            .map(|(i, event)| Item {
+                seq: i + 1,
+                at_ms: 0,
+                event,
+            })
+            .collect::<Vec<_>>();
+        let p = build_prompt(&store, &tree, &tree, &log)?;
+        assert_eq!(p.omitted, 0);
+        assert!(p.input_bytes <= 32768);
+        assert_eq!(p.messages.len(), 20);
+        assert_eq!(p.messages[19]["content"], "Use the last file.");
+        for (i, msg) in p.messages[3..19].iter().enumerate() {
+            assert_eq!(msg["tool_call_id"], format!("read-{i}"));
+            let excerpt = msg["content"].as_str().unwrap();
+            assert!(excerpt.starts_with("head ") && excerpt.ends_with(" tail"));
+            assert_eq!(excerpt.matches("bytes omitted").count(), 1);
+        }
+        Ok(())
+    }
 
     #[test]
     fn bounded_history_keeps_goal_guidance_and_whole_exchanges() -> Result<()> {
