@@ -35,6 +35,9 @@ fn accent(s: &str) -> String {
 
 pub fn header(s: &Summary) {
     eprintln!("\n  {}  {}  ·  {}", accent("Flash"), s.id, clean(&s.model));
+    if let Some(note) = recapture(s) {
+        eprintln!("  {note}");
+    }
     eprintln!("  {}\n", clean(&s.goal));
     if !s.allow_write.is_empty() {
         eprintln!("  Writable paths: {}", clean(&s.allow_write.join(", ")));
@@ -237,6 +240,16 @@ pub fn list(runs: &[Summary]) {
     }
 }
 
+fn recapture(s: &Summary) -> Option<String> {
+    let parent = s.parent.as_ref().filter(|p| p.recaptured)?;
+    Some(format!(
+        "Patch from {} at #{} on fresh snapshot {:.12}",
+        clean(&parent.id),
+        parent.seq,
+        clean(&s.base)
+    ))
+}
+
 pub fn review(review: &Review) {
     let s = &review.run;
     println!(
@@ -246,6 +259,9 @@ pub fn review(review: &Review) {
         clean(&s.model),
         clean(&s.goal)
     );
+    if let Some(note) = recapture(s) {
+        println!("{note}\n");
+    }
     for step in &review.steps {
         println!(
             "{:>4}  {:<12}  {}",

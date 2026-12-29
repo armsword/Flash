@@ -696,6 +696,111 @@ fn loopback_verify_works_after_the_provider_is_gone() {
 }
 
 #[test]
+fn loopback_verify_current_tests_the_combined_work_and_publishes_only_the_patch() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let root = f.root.path();
+    fs::write(root.join("src"), "old").unwrap();
+    fs::write(root.join("contract"), "new").unwrap();
+    let (url, server) = serve(vec![response(
+        "",
+        &[
+            ("r", "read", json!({"path":"src"})),
+            ("e", "edit", json!({"path":"src","old":"old","new":"new"})),
+        ],
+    )]);
+    let parent = f.json(&[
+        "run",
+        "update",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--allow-write",
+        "src",
+        "--exclude",
+        "private",
+        "--stop-on-pass",
+        "--check",
+        "cmp src contract && test ! -e private",
+    ]);
+    server.join().unwrap();
+    let id = parent["id"].as_str().unwrap();
+    assert_eq!(parent["passed"], true);
+
+    // Work after the initial capture breaks only the combined version.
+    fs::write(root.join("contract"), "staged").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["add", "contract"])
+            .current_dir(root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let index = fs::read(root.join(".git/index")).unwrap();
+    fs::write(root.join("private"), "excluded").unwrap();
+    assert_eq!(f.json(&["verify", id])["passed"], true);
+    let out = f
+        .flash()
+        .args(["verify", id, "--current", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let failed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(failed["passed"], false);
+    assert_eq!(failed["requests"], 0);
+    assert_eq!(failed["parent"]["recaptured"], true);
+    assert_ne!(failed["base"], parent["base"]);
+
+    fs::write(root.join("contract"), "new").unwrap();
+    fs::write(root.join("other"), "mine").unwrap();
+    let child = f.json(&[
+        "verify",
+        id,
+        "--at",
+        "5",
+        "--current",
+        "--check",
+        "cmp src contract && test ! -e private && test $(cat other) = mine",
+    ]);
+    assert_eq!(child["requests"], 0);
+    assert_eq!(child["status"], "verified");
+    assert_eq!(child["parent"]["seq"], 5);
+    assert_eq!(child["allow_write"], json!(["src"]));
+    let target = child["id"].as_str().unwrap();
+    assert_eq!(f.json(&["diff", target]), f.json(&["diff", id]));
+    assert!(
+        String::from_utf8(f.run(&["show", target]).stdout)
+            .unwrap()
+            .contains("on fresh snapshot")
+    );
+    assert_eq!(fs::read(root.join("src")).unwrap(), b"old");
+    f.run(&["apply", target]);
+    assert_eq!(fs::read(root.join("src")).unwrap(), b"new");
+    f.run(&["undo", target]);
+    assert_eq!(fs::read(root.join("src")).unwrap(), b"old");
+    assert_eq!(fs::read(root.join("other")).unwrap(), b"mine");
+    assert_eq!(fs::read(root.join("contract")).unwrap(), b"new");
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(f.json(&["show", id])["run"], parent);
+
+    fs::write(root.join("src"), "typing").unwrap();
+    let out = f
+        .flash()
+        .args(["verify", id, "--current"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("conflict in src")
+    );
+    assert_eq!(fs::read(root.join("src")).unwrap(), b"typing");
+}
+
+#[test]
 fn loopback_stop_on_pass_verifies_whole_batches_without_a_final_model_call() {
     use serde_json::json;
     let f = Fixture::new();

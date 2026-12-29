@@ -79,6 +79,7 @@ flash ask --structured --base-url http://127.0.0.1:8080/v1 \
 | 只比较第 N 步到第 M 步之间的修改 | `flash diff ID --from N --at M` |
 | 在本机网页查看版本、检查和补丁 | `flash web` |
 | 独立检查历史版本 | `flash verify ID --at N --check 'cargo test --locked'` |
+| 把补丁和你后来的改动放在一起检查 | `flash verify ID --current` |
 | 比较相同基线上的两份方案 | `flash compare LEFT_ID RIGHT_ID` |
 | 从该版本另试一种修法 | `flash fork ID --at N '保留公开接口并简化实现'` |
 | 继续暂停的任务并增加五次请求 | `flash resume ID --extra-requests 5` |
@@ -88,6 +89,8 @@ flash ask --structured --base-url http://127.0.0.1:8080/v1 \
 | 撤销该次写入 | `flash undo ID` |
 
 `verify` 不请求模型。它产生一个独立的子任务。已有检查命令时可以省略 `--check`。要接受某个历史版本，请对验证通过的**子任务 ID** 执行 `apply`。`fork` 从选定版本开始，保留原始基线和路径限制，使用新目标重新构造模型上下文。
+
+如果你在任务运行期间修改了其他文件，用 `verify ID --current` 检查两份改动能否一起工作。Flash 按原来的排除规则重新创建工作区快照，然后在副本上叠加补丁。如果你也改了补丁涉及的文件，Flash 会报告冲突并停止。可以同时指定 `--at N`。新任务的补丁和撤销操作都只涉及原方案的改动。检查结果对应这次捕获的版本。工作区再次变化后，可以重新复验。
 
 `fork` 默认沿用原模型。可以显式切换模型，例如 `flash fork ID --base-url http://127.0.0.1:8080/v1 --model local --structured '简化修复'`。用 `--structured=false` 切回原生工具调用。新服务会接收新任务，还可能收到文件内容、仓库指导和检查命令。旧对话和原服务的续接数据留在原任务。切换端点前请核对 `FLASH_API_KEY`。`resume` 始终使用原模型配置。
 

@@ -97,6 +97,9 @@ fn kind(s: &Summary) -> &'static str {
     match s.mode {
         Mode::Demo => "Offline demo",
         Mode::Ask => "Question",
+        Mode::Verify if s.parent.as_ref().is_some_and(|p| p.recaptured) => {
+            "Fresh checkout verification"
+        }
         Mode::Verify => "Verification",
         Mode::Propose => "Proposal",
     }

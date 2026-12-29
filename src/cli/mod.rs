@@ -87,6 +87,9 @@ enum Command {
         /// Select a historical event, including one from a paused run
         #[arg(long)]
         at: Option<usize>,
+        /// Test the patch with a fresh copy of the checkout. Refuse conflicting edits
+        #[arg(long)]
+        current: bool,
         /// Override the original shell command (runs with your OS privileges)
         #[arg(long)]
         check: Option<String>,
@@ -282,9 +285,18 @@ pub async fn run() -> Result<u8> {
             let (id, log) = project.create(demo::spec(&project.store)?)?;
             return execute(&project, id, log, demo::Demo, cli.output).await;
         }
-        Command::Verify { id, at, check } => {
+        Command::Verify {
+            id,
+            at,
+            current,
+            check,
+        } => {
             let id = project.resolve(Some(&id))?;
-            let (next, log) = project.verification(&id, at, check)?;
+            let (next, log) = if current {
+                project.verification_on_current(&id, at, check)?
+            } else {
+                project.verification(&id, at, check)?
+            };
             return execute(&project, next, log, task::VerifyOnly, cli.output).await;
         }
         Command::Resume {

@@ -90,6 +90,7 @@ Pick only the operations you need.
 | See a patch as it stood at step N | `flash diff ID --at N` |
 | Isolate the edits after step N through step M | `flash diff ID --from N --at M` |
 | Test that exact revision without a model | `flash verify ID --at N --check 'cargo test --locked'` |
+| Test the patch together with your later work | `flash verify ID --current` |
 | Compare two proposals with a shared base | `flash compare LEFT_ID RIGHT_ID` |
 | Try another approach from that revision | `flash fork ID --at N 'Keep the API and simplify the fix'` |
 | Continue a paused run with five additional requests | `flash resume ID --extra-requests 5` |
@@ -102,6 +103,13 @@ Pick only the operations you need.
 original check. Apply the verified **child ID** to take a historical fix.
 `fork` starts with the selected files and a new goal. It keeps the original
 base, provider and path restrictions by default.
+
+If you kept editing other files, use `verify ID --current`. Flash captures
+the checkout again with the original exclusions and checks a copy with
+the patch on top. It stops if you changed a path in the patch. You can
+combine this with `--at N`. Applying or undoing the new child affects
+only the original patch. The check covers that fresh snapshot. Repeat it
+if the checkout changes again.
 
 Only a fork can switch providers on an existing proposal. For example,
 `flash fork ID --base-url http://127.0.0.1:8080/v1 --model local --structured 'Simplify the fix'`
