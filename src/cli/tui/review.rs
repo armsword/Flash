@@ -261,6 +261,66 @@ pub async fn review(
     }
 }
 
+pub async fn details(screen: &mut Screen, project: &Project, id: &str) -> Result<()> {
+    let items = project.read(id, None)?;
+    let summary = flash::review::Summary::new(id, &items)?;
+    let steps = flash::review::steps(&items);
+    let title = format!(
+        "执行记录   {} 次请求 · {} 次工具调用",
+        summary.requests, summary.tools
+    );
+    let usage = if summary.reported == 0 {
+        "未上报用量".into()
+    } else {
+        format!(
+            "输入 {} · 输出 {} token",
+            summary.usage.prompt_tokens, summary.usage.completion_tokens
+        )
+    };
+    let mut sheet = Sheet::new(title, format!("{id}   {}   {usage}", summary.model));
+    let mut width = 0;
+    loop {
+        let mut page = 0;
+        screen.draw(|f| {
+            let w = Sheet::width(f);
+            if w != width && w >= 36 {
+                sheet.marks.clear();
+                sheet.rows.clear();
+                for step in &steps {
+                    if matches!(step.kind.as_str(), "request" | "checking" | "done") {
+                        continue;
+                    }
+                    if step.kind == "assistant" && step.title.ends_with("tool calls") {
+                        continue;
+                    }
+                    let tint = match step.ok {
+                        Some(true) => MINT,
+                        Some(false) => RED,
+                        None => BLUE,
+                    };
+                    sheet.marks.push(sheet.rows.len());
+                    let header = format!(" #{:02}  {}   {}", step.seq, step.kind, step.title);
+                    sheet
+                        .rows
+                        .push(Line::styled(fit(&header, w), bold(tint).bg(PANEL)));
+                    super::transcript::body(&mut sheet.rows, &step.detail, w, TEXT);
+                    sheet.rows.push(Line::default());
+                }
+                width = w;
+            }
+            page = sheet.draw(f, "按 Tab 查看下一项输出", MINT);
+        })?;
+        let Event::Key(key) = screen.next().await? else {
+            continue;
+        };
+        match key.code {
+            K::Esc | K::Char('q') => return Ok(()),
+            K::Char('c' | 'o') if key.modifiers.contains(M::CONTROL) => return Ok(()),
+            code => sheet.navigate(code, page),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

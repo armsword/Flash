@@ -56,6 +56,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/mode", "切换编程和只读模式"),
     ("/check", "设置检查命令并验证补丁"),
     ("/verify", "重新验证补丁"),
+    ("/details", "查看工具输出    Ctrl+O"),
     ("/diff", "查看补丁    Ctrl+G"),
     ("/apply", "审阅并写入项目"),
     ("/undo", "撤销上次应用"),
@@ -221,6 +222,7 @@ impl App {
                 }
             }
             K::Char('d') if ctrl && !busy && self.editor.text().is_empty() => return Intent::Quit,
+            K::Char('o') if ctrl && !busy => return Intent::Send("/details".into()),
             K::Char('g') if ctrl && !busy => return Intent::Send("/diff".into()),
             K::BackTab if !busy => self.toggle(),
             K::PageUp => self.scroll = self.scroll.saturating_add(self.page.max(1)),
@@ -379,6 +381,10 @@ impl App {
                         )
                         .await?;
                     }
+                }
+                "details" => {
+                    let id = self.latest.as_deref().context("当前对话还没有任务")?;
+                    review::details(screen, self.repo()?, id).await?;
                 }
                 "diff" => self.review(screen, None).await?,
                 "apply" => self.review(screen, Some(Direction::Apply)).await?,
@@ -571,8 +577,16 @@ impl App {
             };
             self.rows.push(status);
         } else if let Some(reason) = &run.paused {
+            let hint = if reason.contains("401")
+                || reason.contains("403")
+                || reason.contains("HTTP 404")
+            {
+                "/model 检查服务地址、模型和密钥"
+            } else {
+                "Ctrl+O 查看工具记录"
+            };
             self.rows.push(Message::Problem(format!(
-                "{reason}\n任务 {} 已暂停 · /model 检查配置",
+                "{reason}\n任务 {} 已暂停 · {hint}",
                 run.id
             )));
         } else if run.mode == Mode::Demo {
