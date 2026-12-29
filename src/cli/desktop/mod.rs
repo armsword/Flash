@@ -27,6 +27,8 @@ enum Request {
     Ready,
     Drag,
     New,
+    Demo,
+    RunDemo,
     Open,
     #[serde(skip)]
     Folder(PathBuf),
@@ -65,6 +67,7 @@ enum Request {
 }
 
 enum Sheet {
+    Demo,
     Restart(resume::Restart),
     Check(check::Check),
     Approval(check::Check),
@@ -81,6 +84,7 @@ struct Desktop {
     home: PathBuf,
     profile: Option<Profile>,
     library: library::Library,
+    example: Option<(tempfile::TempDir, flash::project::Project)>,
     mode: Mode,
     proposal: Option<review::Proposal>,
     show_diff: bool,
@@ -155,6 +159,7 @@ impl Desktop {
             home,
             profile,
             library: library::Library::default(),
+            example: None,
             mode: Mode::Propose,
             proposal: None,
             show_diff: false,
@@ -173,6 +178,7 @@ impl Desktop {
     fn reset(&mut self) {
         self.messages.clear();
         self.library.clear_turn();
+        self.example = None;
         self.proposal = None;
         self.show_diff = false;
         self.check = None;
@@ -208,6 +214,25 @@ impl Desktop {
         }
         match action {
             Request::New => self.reset(),
+            Request::Demo if self.messages.is_empty() => self.sheet = Some(Sheet::Demo),
+            Request::RunDemo if matches!(self.sheet, Some(Sheet::Demo)) => {
+                let dir = tempfile::tempdir()?;
+                let project = flash::project::Project {
+                    root: dir.path().join("example"),
+                    store: flash::workspace::Store(dir.path().join("state")),
+                };
+                std::fs::create_dir(&project.root)?;
+                std::fs::create_dir_all(project.store.0.join("runs"))?;
+                self.reset();
+                self.example = Some((dir, project.clone()));
+                self.messages.push(Message::Note(
+                    "离线示例 · 固定修复步骤，真实运行 Rust 测试".into(),
+                ));
+                self.messages.push(Message::User(
+                    "每页显示 10 条，21 条记录却只有 2 页。请修复分页计算。".into(),
+                ));
+                return Ok(Some(Work::Run(Box::new(Job::Demo(project)), String::new())));
+            }
             Request::Folder(path) => self.open(Some(&path))?,
             Request::Leave => self.open(None)?,
             Request::Recent(key) => {
@@ -265,7 +290,7 @@ impl Desktop {
             Request::ConfirmLogout if matches!(self.sheet, Some(Sheet::Logout)) => {
                 return Ok(Some(Work::Logout(Codex::new(&self.home)?)));
             }
-            Request::Send(text) if self.sheet.is_none() => {
+            Request::Send(text) if self.sheet.is_none() && self.example.is_none() => {
                 let goal = text.trim().to_owned();
                 ensure!(!goal.is_empty(), "请输入问题");
                 let profile = self.profile.as_ref().context("请先连接模型")?;

@@ -24,7 +24,7 @@ fn partial_page() {
     assert_eq!(page_count(21, 10), 3);
 }
 "#;
-const CHECK: &str = r#"rustc --test src/lib.rs -o "$TMPDIR/pages" && "$TMPDIR/pages""#;
+pub(super) const CHECK: &str = r#"rustc --test src/lib.rs -o "$TMPDIR/pages" && "$TMPDIR/pages""#;
 
 pub fn spec(store: &Store) -> Result<Spec> {
     let tree = Tree::from([("src/lib.rs".into(), store.entry(SOURCE.as_bytes(), 0o644)?)]);

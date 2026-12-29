@@ -322,3 +322,9 @@ body:has(#inspector:not(:empty)) #receipt { width: calc(100% - 40px); }
 #picker [aria-selected="true"] { background: var(--wash); color: var(--accent); }
 #tools .chip { flex-shrink: 0; }
 #tools .chip[data-do="settings"] { flex-shrink: 1; min-width: 0; }
+
+.try { margin-top: 15px; padding: 6px 11px; color: var(--muted); font-size: 13px; gap: 6px; }
+.try .icon, .suggestion .icon { width: 15px; height: 15px; }
+.example #dock, body:not(.example) .stop-example { display: none; }
+.stop-example { font-size: 13px; height: 32px; margin-left: auto; }
+.sheet p + p { margin-top: -6px; }

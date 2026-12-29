@@ -23,7 +23,7 @@ impl Proposal {
     }
 
     fn load(project: &Project, run: &Summary) -> Result<Option<Self>> {
-        if run.mode == Mode::Demo || run.tree == run.base {
+        if run.tree == run.base {
             return Ok(None);
         }
         // A question about a draft runs read-only. Review the original
@@ -42,6 +42,7 @@ impl Proposal {
             "补丁已变化，请重新打开原任务"
         );
         let direction = match review.run.status {
+            _ if review.run.mode == Mode::Demo => None,
             "applied" => Some(Direction::Undo),
             "verified" | "unverified" => Some(Direction::Apply),
             "publishing" => State::from(&project.read(id, None)?)?.publishing,
@@ -59,7 +60,11 @@ impl Proposal {
 
 impl Desktop {
     pub(super) fn project(&self) -> Result<&Project> {
-        self.library.project.as_ref().context("请先打开 Git 项目")
+        self.example
+            .as_ref()
+            .map(|(_, project)| project)
+            .or(self.library.project.as_ref())
+            .context("请先打开 Git 项目")
     }
 
     pub(super) fn changes(&mut self, run: &Summary) -> Result<()> {

@@ -64,7 +64,11 @@ impl Desktop {
             }
             .diff-actions {
                 .verdict {
-                    @if undo { (icon("check")) "已应用到项目" }
+                    @if self.library.latest.as_ref().is_some_and(|s|s.mode==flash::run::Mode::Demo) {
+                        @if proposal.passed==Some(true) {(icon("check")) "示例测试通过 · 未写入项目"}
+                        @else {"仅供演示"}
+                    }
+                    @else if undo { (icon("check")) "已应用到项目" }
                     @else if proposal.direction.is_none() {"任务未完成，暂时不能应用"}
                     @else {
                         @match proposal.passed {

@@ -306,3 +306,26 @@ async fn interrupted_verification_requires_fresh_approval_for_the_same_revision(
     assert!(app.request(Request::Restart).is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn offline_example_requires_confirmation_and_cannot_publish() -> Result<()> {
+    let home = tempdir()?;
+    let repo = repository()?;
+    let mut app = Desktop::new(home.path().into());
+    app.open(Some(repo.path()))?;
+    assert!(app.request(Request::RunDemo)?.is_none());
+    app.request(Request::Demo)?;
+    assert!(part(&app, "modal").contains("rustc --test"));
+    let job = app.request(Request::RunDemo)?.unwrap();
+    let tmp = app.project()?.root.clone();
+    let (_tx, mut rx) = mpsc::unbounded_channel();
+    app.drive(job, &mut rx, &|_| {}).await;
+    assert_eq!(app.library.latest.as_ref().unwrap().passed, Some(true));
+    assert!(part(&app, "inspector").contains("div_ceil"));
+    assert!(app.request(Request::Review).is_err());
+    app.request(Request::New)?;
+    assert!(!tmp.exists());
+    assert!(app.project()?.ids()?.is_empty());
+    assert!(!repo.path().join("src/lib.rs").exists());
+    Ok(())
+}

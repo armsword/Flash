@@ -103,7 +103,7 @@ pub(super) fn page() -> String {
                             #receipt {}
                             #activity aria-live="polite" {
                                 #partial {}
-                                .pending { .spinner {} span #status {} }
+                                .pending { .spinner {} span #status {} button.secondary.stop-example data-do="stop" {"停止"} }
                             }
                         }
                         #dock {
@@ -257,6 +257,7 @@ impl Desktop {
                 h1 {"你好，我是 Flash"}
                 p {"连接模型，开始对话。打开项目，一起写代码。"}
                 .actions { (login()) button.secondary data-do="api" {(icon("key")) "API Key 或本地模型"} }
+                button.try data-do="demo" {(icon("play")) "先体验一次离线修复"}
             } @else {
                 h1 {"今天想做点什么？"}
             }
@@ -299,6 +300,16 @@ impl Desktop {
                 section.sheet role="dialog" aria-modal="true" aria-labelledby="dialog-title" {
                     @if self.status.is_none() || matches!(sheet,Sheet::Api) { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
+                        Sheet::Demo => {
+                            .seal {(icon("code"))}
+                            h2 #dialog-title {"修复丢失的最后一页"}
+                            p {"Flash 将在临时目录创建一份 Rust 示例。它按固定步骤复现问题、修复代码，再运行测试。无需账号，演示不会读写你的项目。"}
+                            (command_warning(crate::cli::demo::CHECK))
+                            .actions {
+                                button.secondary data-do="dismiss" {"取消"}
+                                button.primary data-do="runDemo" {"运行示例"}
+                            }
+                        }
                         Sheet::Api => {(self.api_form())}
                         Sheet::Restart(prompt) => {
                             h2 #dialog-title { @if prompt.retry {"重新执行中断的检查？"} @else {"继续上次的任务？"} }
@@ -418,7 +429,9 @@ impl Desktop {
             .saturating_add(run.usage.completion_tokens);
         html! {
             .receipt {
-                @if failed {
+                @if run.mode==flash::run::Mode::Demo {
+                    button.secondary data-do="new" {"结束体验"}
+                } @else if failed {
                     button.secondary data-do="verify" {"重新检查"}
                 } @else if matches!(run.status,"paused"|"open"|"check_pending"|"publishing") {
                     button.secondary data-do="resume" { (icon("play"))
@@ -426,7 +439,7 @@ impl Desktop {
                     }
                 }
                 span title=(run.id) { (run.model) }
-                @if run.requests>0 { span { (run.requests) " 次请求" } }
+                @if run.mode!=flash::run::Mode::Demo && run.requests>0 { span { (run.requests) " 次请求" } }
                 @if run.tools>0 { span { (run.tools) " 次工具调用" } }
                 @if run.reported>0 { span { (tokens) " tokens" } }
             }
@@ -444,10 +457,12 @@ impl Desktop {
             } @else {
                 button.suggestion data-do="fill" {"帮我设计一个 Rust 命令行工具"}
                 button.suggestion data-do="fill" {"解释这段代码"}
+                button.suggestion data-do="demo" {(icon("play")) "离线示例"}
             }
         };
         let header = html! {
-            @if let Some(repo) = &self.library.project {
+            @if self.example.is_some() {span.cut {"离线示例"} (icon("right"))}
+            @else if let Some(repo) = &self.library.project {
                 button.crumb data-do="open" title=(repo.root.display()) { (icon("folder")) span.cut {(name(&repo.root))} }
                 (icon("right"))
             }
@@ -464,6 +479,7 @@ impl Desktop {
                 "suggestions":suggestions.into_string(), "notice":notice.into_string(),
             },
             "models":self.discovered,
+            "example":self.example.is_some(),
             "project":self.library.project.is_some(), "connected":self.profile.is_some(), "empty":self.messages.is_empty(),
             "generation":self.generation, "status":self.status,
         })

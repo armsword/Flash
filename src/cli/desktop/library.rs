@@ -192,6 +192,13 @@ impl Desktop {
         {
             self.dialogue.remember(&run.goal, answer);
         }
+        if run.mode == Mode::Demo
+            && run.passed == Some(true)
+            && run.answer.is_some()
+            && let Some(Message::Answer(text)) = self.messages.last_mut()
+        {
+            *text = "问题出在整数除法。改成 `items.div_ceil(page_size)` 后，21 条记录会分成 3 页。整页和尾页两项测试都已通过。".into();
+        }
         if let Some(reason) = &run.paused {
             self.messages
                 .push(Message::Problem(format!("已暂停 · {reason}")));
@@ -207,6 +214,10 @@ impl Desktop {
         }
         self.changes(&run)?;
         self.library.latest = Some(run);
-        self.library.refresh(24)
+        if self.example.is_some() {
+            Ok(())
+        } else {
+            self.library.refresh(24)
+        }
     }
 }

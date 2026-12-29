@@ -95,7 +95,7 @@
       $("service").focus();
     } else if ($("command")) {
       $("command").focus();
-    } else if ($("modal").querySelector('[data-do="approve"],[data-do="publish"],[data-do="restart"]')) {
+    } else if ($("modal").querySelector('[data-do="approve"],[data-do="publish"],[data-do="restart"],[data-do="runDemo"]')) {
       $("modal").querySelector('.secondary').focus();
     } else if ($("modal").firstChild) {
       $("modal").querySelector("input, .primary, .option, .secondary, button")?.focus();
@@ -137,6 +137,7 @@
       $("partial").textContent = "";
       $("status").textContent = data.status || "";
       $("prompt").placeholder = data.project ? "询问项目中的代码，输入 @ 引用文件" : "想一起做点什么？";
+      document.body.classList.toggle("example", !!data.example);
       document.body.classList.toggle("empty", data.empty);
       document.body.classList.toggle("connected", connected);
       document.body.classList.toggle("busy", busy);
