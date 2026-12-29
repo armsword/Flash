@@ -318,21 +318,19 @@ fn loopback_budget_pause_resume_and_fork_share_snapshots() {
     assert!(!f.root.path().join("first").exists());
 }
 
-#[tokio::test]
-async fn loopback_review_is_private_read_only_and_replays_a_revision() {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Stdio};
-    struct Guard(Child);
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+struct ReviewServer(std::process::Child);
 
-    let fixture = Fixture::new();
-    fixture.run(&["demo"]);
-    let mut child = Guard(
+impl Drop for ReviewServer {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn review_site(fixture: &Fixture) -> (ReviewServer, String, reqwest::Client) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    let mut child = ReviewServer(
         fixture
             .flash()
             .args(["web", "--json"])
@@ -345,8 +343,17 @@ async fn loopback_review_is_private_read_only_and_replays_a_revision() {
         .read_line(&mut line)
         .unwrap();
     let info: Value = serde_json::from_str(&line).unwrap();
-    let url = info["url"].as_str().unwrap();
+    let url = info["url"].as_str().unwrap().to_owned();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    (child, url, client)
+}
+
+#[tokio::test]
+async fn loopback_review_is_private_read_only_and_replays_a_revision() {
+    let fixture = Fixture::new();
+    fixture.run(&["demo"]);
+    let (_site, address, client) = review_site(&fixture);
+    let url = address.as_str();
     let home = client.get(url).send().await.unwrap();
     assert_eq!(home.status(), 200);
     assert_eq!(home.headers()["cache-control"], "no-store");
@@ -426,6 +433,75 @@ async fn loopback_review_is_private_read_only_and_replays_a_revision() {
     );
     let root = reqwest::Url::parse(url).unwrap().join("/").unwrap();
     assert_eq!(client.get(root).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn loopback_review_links_independent_checks_only_on_the_tested_revision() {
+    let fixture = Fixture::new();
+    let (_site, url, client) = review_site(&fixture);
+    let (model, server) = serve(vec![
+        response(
+            "",
+            &[(
+                "a",
+                "create",
+                serde_json::json!({"path":"note","content":"ok"}),
+            )],
+        ),
+        response("done", &[]),
+    ]);
+    let run = fixture.json(&[
+        "run",
+        "create note",
+        "--base-url",
+        &model,
+        "--model",
+        "local",
+        "--check",
+        "test -f note",
+    ]);
+    server.join().unwrap();
+    let id = run["id"].as_str().unwrap();
+    let check = fixture.json(&["verify", id]);
+    let check_id = check["id"].as_str().unwrap();
+    let html = client
+        .get(format!("{url}?id={id}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains(&format!("Passed · {check_id}")));
+    assert!(html.contains(&format!("flash apply {id}")));
+    let out = fixture
+        .flash()
+        .args(["verify", id, "--check", "false", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let failed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let failed_id = failed["id"].as_str().unwrap();
+    let html = client
+        .get(format!("{url}?id={id}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains(&format!("Failed · {failed_id}")));
+    assert!(html.contains(&format!("?id={failed_id}&amp;tab=checks")));
+    assert!(!html.contains("flash apply"));
+    let earlier = client
+        .get(format!("{url}?id={id}&at=1"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!earlier.contains("Recent independent checks"));
 }
 
 #[test]

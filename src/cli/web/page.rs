@@ -118,6 +118,20 @@ pub(super) fn view(
         .iter()
         .filter(|e| e.kind == "check")
         .collect::<Vec<_>>();
+    let independent = runs
+        .iter()
+        .filter(|run| {
+            run.mode == Mode::Verify
+                && run.tree == s.tree
+                && run.parent.as_ref().is_some_and(|p| p.id == s.id)
+        })
+        .collect::<Vec<_>>();
+    let failed = independent.iter().any(|run| run.passed == Some(false));
+    let command = match s.status {
+        "applied" => Some("undo"),
+        "verified" | "unverified" if !failed => Some("apply"),
+        _ => None,
+    };
     let tab = match tab {
         Some("checks") => "checks",
         Some("history") => "history",
@@ -144,6 +158,21 @@ pub(super) fn view(
                     }@else{p.answer{(answer)}}
                 }
                 @if let Some(reason)=&s.paused{p.problem{(reason)}}
+                @if !independent.is_empty(){
+                    div.past.warning[failed]{
+                        span{"Recent independent checks on this snapshot"}
+                        @for run in independent {
+                            a href=(url(&run.id,None,"checks")){
+                                (match run.passed {
+                                    Some(true) => "Passed",
+                                    Some(false) => "Failed",
+                                    None => "Pending",
+                                })
+                                " · " (run.id)
+                            }
+                        }
+                    }
+                }
                 @if let Some(start)=from{
                     div.past {
                         span{"Comparing #" (start) " → #" (s.seq)}
@@ -222,9 +251,11 @@ pub(super) fn view(
                             p.item.done[line.starts_with("[x]")]{(line.trim_start_matches("[x] ").trim_start_matches("[ ] "))}
                         }
                     }
-                    @if matches!(s.mode,Mode::Propose|Mode::Verify) && s.base!=s.tree && at.is_none() && from.is_none() && matches!(s.status,"verified"|"unverified"|"applied"){
+                    @if let Some(command) = command
+                        && matches!(s.mode,Mode::Propose|Mode::Verify)
+                        && s.base!=s.tree && at.is_none() && from.is_none(){
                         h2{"In your terminal"}
-                        code.command{ "flash " @if s.status=="applied"{"undo "}@else{"apply "} (s.id)}
+                        code.command{"flash " (command) " " (s.id)}
                     }
                 }
             }

@@ -99,6 +99,10 @@ original check. Apply the verified **child ID** to take a historical fix.
 `fork` starts with the selected files and a new goal. It keeps the original
 base, provider and path restrictions.
 
+The web view links independent checks of the same snapshot from the 60
+most recent runs. A failed check hides the apply hint. Each result is
+specific to its own command. The original run keeps its own status.
+
 `apply` also accepts a completed, explicitly unverified proposal. Review its
 status first. Flash checks all touched files for conflicts before writing.
 It leaves unrelated files and the Git index alone. Undo checks for drift
