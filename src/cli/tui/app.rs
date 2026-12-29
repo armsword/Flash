@@ -348,6 +348,9 @@ impl App {
                         break;
                     }
                     if let Err(e) = self.submit(screen, &input).await {
+                        if screen.closed() {
+                            return Err(e);
+                        }
                         self.rows.push(Message::Problem(format!("{e:#}")));
                         if self.editor.text().is_empty() && !input.starts_with('/') {
                             self.editor = Editor::new(&input);
@@ -748,7 +751,17 @@ impl App {
             tokio::select! {
                 result=&mut future => break result,
                 event=screen.next()=>{
-                    if matches!(self.input(event?),Intent::Stop) && let Some(tx)=stop.take() {
+                    let event=match event {
+                        Ok(event)=>event,
+                        Err(e)=>{
+                            // Let the driver record the pause and terminate any
+                            // running check before leaving the alternate screen.
+                            drop(stop.take());
+                            let _=future.await;
+                            return Err(e);
+                        }
+                    };
+                    if matches!(self.input(event),Intent::Stop) && let Some(tx)=stop.take() {
                         let _=tx.send(());
                         self.hint="正在停止任务…".into();
                     }

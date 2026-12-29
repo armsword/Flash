@@ -26,6 +26,7 @@ pub struct Screen {
     interrupt: Signal,
     terminate: Signal,
     hangup: Signal,
+    closed: bool,
     mono: bool,
     rgb: bool,
 }
@@ -77,38 +78,49 @@ impl Screen {
             interrupt,
             terminate,
             hangup,
+            closed: false,
             mono: env::var_os("NO_COLOR").is_some(),
             rgb: matches!(env::var("COLORTERM").as_deref(), Ok("truecolor" | "24bit")),
         })
     }
 
     pub fn draw(&mut self, draw: impl FnOnce(&mut Frame<'_>)) -> Result<()> {
-        self.terminal.draw(|f| {
-            let area = f.area();
-            f.buffer_mut().set_style(
-                area,
-                ratatui::style::Style::new().bg(style::BG).fg(style::TEXT),
-            );
-            draw(f);
-            if !self.rgb || self.mono {
-                for cell in &mut f.buffer_mut().content {
-                    if self.mono {
-                        if cell.bg == style::ACTIVE {
-                            cell.modifier.insert(Modifier::REVERSED);
+        self.terminal
+            .draw(|f| {
+                let area = f.area();
+                f.buffer_mut().set_style(
+                    area,
+                    ratatui::style::Style::new().bg(style::BG).fg(style::TEXT),
+                );
+                draw(f);
+                if !self.rgb || self.mono {
+                    for cell in &mut f.buffer_mut().content {
+                        if self.mono {
+                            if cell.bg == style::ACTIVE {
+                                cell.modifier.insert(Modifier::REVERSED);
+                            }
+                            cell.fg = Color::Reset;
+                            cell.bg = Color::Reset;
+                        } else {
+                            cell.fg = style::indexed(cell.fg);
+                            cell.bg = style::indexed(cell.bg);
                         }
-                        cell.fg = Color::Reset;
-                        cell.bg = Color::Reset;
-                    } else {
-                        cell.fg = style::indexed(cell.fg);
-                        cell.bg = style::indexed(cell.bg);
                     }
                 }
-            }
-        })?;
+            })
+            .inspect_err(|_| self.closed = true)?;
         Ok(())
     }
 
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
     pub async fn next(&mut self) -> Result<Event> {
+        self.receive().await.inspect_err(|_| self.closed = true)
+    }
+
+    async fn receive(&mut self) -> Result<Event> {
         loop {
             tokio::select! {
                 event = self.input.next() => match event.transpose()? {
