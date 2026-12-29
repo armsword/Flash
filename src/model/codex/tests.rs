@@ -132,6 +132,41 @@ async fn cancellation_signals_the_active_login_and_errors_do_not_leak() -> Resul
 }
 
 #[tokio::test]
+async fn cancel_also_interrupts_a_stalled_account_or_catalog_request() -> Result<()> {
+    for (frames, request) in [
+        (vec![], "account/read"),
+        (vec![("account/read", json!({}))], "account/login/start"),
+        (vec![("account/read", account())], "model/list"),
+    ] {
+        let (dir, c) = peer(&frames)?;
+        let mut script = fs::read_to_string(&c.executable)?;
+        script = script.replace(
+            "cat >/dev/null",
+            r#"
+IFS= read -r request
+printf '%s\n' "$request" >"$CODEX_HOME/stalled"
+IFS= read -r ignored
+"#,
+        );
+        fs::write(&c.executable, script)?;
+        let (tx, rx) = oneshot::channel();
+        let stop = async {
+            let path = dir.path().join("openai/stalled");
+            while !fs::read_to_string(&path).is_ok_and(|s| s.contains(request)) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            tx.send(()).unwrap();
+        };
+        let login = c.login(|_| panic!("unexpected browser"), rx);
+        let (_, outcome) =
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(stop, login) })
+                .await?;
+        assert!(outcome?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn reuses_only_the_managed_account_and_confirms_logout() -> Result<()> {
     let (_dir, c) = peer(&[
         ("account/read", account()),

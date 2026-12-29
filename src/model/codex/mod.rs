@@ -50,49 +50,61 @@ impl Codex {
         open: impl FnOnce(&Url) -> Result<()>,
         mut cancel: oneshot::Receiver<()>,
     ) -> Result<Option<Vec<String>>> {
-        let mut rpc = tokio::select! {
+        let (mut rpc, start) = tokio::select! {
             biased;
             _ = &mut cancel => return Ok(None),
-            result = self.rpc() => result?,
+            result = self.begin_login() => result?,
         };
-        if signed_in(&mut rpc).await? {
-            return catalog(&mut rpc).await.map(Some);
-        }
-        let response = rpc
-            .call("account/login/start", json!({"type":"chatgpt"}))
-            .await?;
-        let id = response["loginId"].as_str().context("缺少登录编号")?;
-        let outcome = async {
-            let url = login_url(&response)?;
-            if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
-                return Ok::<bool, anyhow::Error>(false);
-            }
-            open(&url).context("无法打开系统浏览器")?;
-            loop {
-                let event = tokio::select! {
-                    biased;
-                    _ = &mut cancel => return Ok(false),
-                    event = rpc.event() => event?,
-                };
-                let params = &event["params"];
-                if event["method"] == "account/login/completed" && params["loginId"] == id {
-                    ensure!(params["success"] == true, "ChatGPT 登录未完成，请重试");
-                    ensure!(signed_in(&mut rpc).await?, "未能确认 ChatGPT 登录，请重试");
-                    return Ok(true);
+        if let Some(response) = start {
+            let id = response["loginId"].as_str().context("缺少登录编号")?;
+            let authorize = async {
+                open(&login_url(&response)?).context("无法打开系统浏览器")?;
+                loop {
+                    let event = rpc.event().await?;
+                    let params = &event["params"];
+                    if event["method"] == "account/login/completed" && params["loginId"] == id {
+                        ensure!(params["success"] == true, "ChatGPT 登录未完成，请重试");
+                        ensure!(signed_in(&mut rpc).await?, "未能确认 ChatGPT 登录，请重试");
+                        return Ok(true);
+                    }
                 }
-            }
-        };
-        let result = tokio::time::timeout(Duration::from_secs(300), outcome).await;
-        match result {
-            Ok(Ok(true)) => catalog(&mut rpc).await.map(Some),
-            result => {
-                let _ = rpc
-                    .call("account/login/cancel", json!({"loginId":id}))
-                    .await;
-                result.context("登录超时，请重新登录")??;
-                Ok(None)
+            };
+            let result = tokio::select! {
+                biased;
+                _ = &mut cancel => Ok(false),
+                result = tokio::time::timeout(Duration::from_secs(300), authorize) => {
+                    result.context("登录超时，请重新登录").and_then(|result| result)
+                }
+            };
+            if !matches!(result, Ok(true)) {
+                // The peer may be stuck too. Limit cleanup before dropping
+                // the private app-server process and its callback listener.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    rpc.call("account/login/cancel", json!({"loginId":id})),
+                )
+                .await;
+                return result.map(|_| None);
             }
         }
+        tokio::select! {
+            biased;
+            _ = cancel => Ok(None),
+            result = catalog(&mut rpc) => result.map(Some),
+        }
+    }
+
+    async fn begin_login(&self) -> Result<(Rpc, Option<Value>)> {
+        let mut rpc = self.rpc().await?;
+        let start = if signed_in(&mut rpc).await? {
+            None
+        } else {
+            Some(
+                rpc.call("account/login/start", json!({"type":"chatgpt"}))
+                    .await?,
+            )
+        };
+        Ok((rpc, start))
     }
 
     pub async fn logout(&self) -> Result<()> {
