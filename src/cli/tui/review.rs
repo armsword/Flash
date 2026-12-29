@@ -168,6 +168,11 @@ pub async fn review(
 ) -> Result<Option<Direction>> {
     let run = project.summary(id)?;
     ensure!(run.base != run.tree, "这次任务没有文件改动");
+    let requested = if run.status == "publishing" && requested.is_none() {
+        flash::run::State::from(&project.read(id, None)?)?.publishing
+    } else {
+        requested
+    };
     let reverse = requested == Some(Direction::Undo);
     let dir = requested.unwrap_or(Direction::Apply);
     let (from, to) = if reverse {
@@ -217,6 +222,12 @@ pub async fn review(
                 ("已写入工作区 · /undo 可撤销", SOFT)
             } else {
                 ("此任务尚不能应用，请先完成任务", PEACH)
+            }
+        } else if confirm && run.status == "publishing" {
+            if reverse {
+                ("撤销中断 · Y 继续撤销   N 取消", PEACH)
+            } else {
+                ("写入中断 · Y 继续写入   N 取消", PEACH)
             }
         } else if confirm && reverse {
             ("Y 确认撤销   N 取消", PEACH)

@@ -574,6 +574,12 @@ impl App {
         let project = self.repo()?.clone();
         let mut log = project.writer(&id)?;
         let state = State::from(log.records())?;
+        if let Some(direction) = state.publishing {
+            // The model is done. Reopen the exact interrupted operation for
+            // review and release the writer before publish reacquires it.
+            drop(log);
+            return self.review_at(screen, id, Some(direction)).await;
+        }
         ensure!(!state.done, "这次任务已完成。直接输入消息即可继续对话");
         let model = match state.spec.mode {
             Mode::Propose | Mode::Ask => {
@@ -675,6 +681,10 @@ impl App {
         }
         self.rows.extend(super::worker::replay(&items));
         self.finish(summary);
+        if state.publishing == Some(Direction::Undo) {
+            self.draft = None;
+            self.applied.push(id.into());
+        }
         self.hint = "已打开本地记录 · Ctrl+O 查看详情".into();
         Ok(())
     }
@@ -690,6 +700,15 @@ impl App {
                 .context("没有可查看的补丁")?,
         }
         .clone();
+        self.review_at(screen, id, requested).await
+    }
+
+    async fn review_at(
+        &mut self,
+        screen: &mut Screen,
+        id: String,
+        requested: Option<Direction>,
+    ) -> Result<()> {
         if let Some(direction) = review::review(screen, self.repo()?, &id, requested).await? {
             let text = match direction {
                 Direction::Apply => {
@@ -698,7 +717,7 @@ impl App {
                     "已应用补丁 · 用 /undo 撤销"
                 }
                 Direction::Undo => {
-                    self.applied.pop();
+                    self.applied.retain(|applied| applied != &id);
                     "已撤销补丁 · 保留其他文件改动"
                 }
             };
@@ -809,7 +828,11 @@ impl App {
             self.applied.push(run.id);
             self.rows
                 .push(Message::Note("已应用补丁 · 用 /undo 撤销".into()));
-        } else if matches!(run.status, "open" | "check_pending" | "publishing") {
+        } else if run.status == "publishing" {
+            self.rows.push(Message::Problem(
+                "补丁操作中断 · 用 /resume 重新审阅并确认".into(),
+            ));
+        } else if matches!(run.status, "open" | "check_pending") {
             self.rows.push(Message::Problem(format!(
                 "任务未结束 · {} · /resume 继续 · Ctrl+O 查看详情",
                 run.id

@@ -220,3 +220,69 @@ fn temporary_local_model_does_not_overwrite_the_saved_configuration() {
     t.see("usual");
     t.quit();
 }
+
+#[test]
+fn resume_an_interrupted_apply_or_undo_after_an_offline_restart() {
+    use flash::{
+        project::Project,
+        run::{Direction, Event},
+    };
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("one", "create", json!({"path":"one", "content":"first"})),
+                ("two", "create", json!({"path":"two", "content":"second"})),
+            ],
+        ),
+        response("proposed", &[]),
+    ]);
+    let run = f.json(&["run", "create both", "--base-url", &url, "--model", "local"]);
+    let id = run["id"].as_str().unwrap();
+    server.join().unwrap();
+    let project = Project::open(f.root.path(), f.home.path()).unwrap();
+    let one = f.root.path().join("one");
+    let two = f.root.path().join("two");
+    for (direction, prompt) in [
+        (Direction::Apply, "继续写入"),
+        (Direction::Undo, "继续撤销"),
+    ] {
+        project
+            .writer(id)
+            .unwrap()
+            .append(Event::Publishing { direction })
+            .unwrap();
+        // Simulate termination after only one of the two file operations.
+        let applying = direction == Direction::Apply;
+        if applying {
+            fs::write(&one, "first").unwrap();
+        } else {
+            fs::remove_file(&one).unwrap();
+        }
+        let mut t = Terminal::launch(&f);
+        t.see("选择模型服务");
+        t.send("\x1b");
+        t.see("/model");
+        t.send(&format!("/history {id}\r"));
+        t.see("补丁操作中断");
+        t.send("/resume\r");
+        t.see(prompt);
+        assert_eq!(two.exists(), !applying);
+        t.send("n");
+        t.see("补丁操作中断");
+        assert_eq!(two.exists(), !applying);
+        t.send(if applying { "/resume\r" } else { "\x07" });
+        t.see(prompt);
+        t.send("y");
+        t.see(if applying {
+            "已应用补丁"
+        } else {
+            "已撤销补丁"
+        });
+        t.quit();
+        assert_eq!(one.exists(), applying);
+        assert_eq!(two.exists(), applying);
+        assert_ne!(project.summary(id).unwrap().status, "publishing");
+    }
+}
