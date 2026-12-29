@@ -91,7 +91,7 @@ impl Library {
         self.origin = None;
     }
 
-    pub fn refresh(&mut self, limit: usize) -> Result<()> {
+    pub fn refresh(&mut self, home: &Path, limit: usize) -> Result<()> {
         self.entries.clear();
         if let Some(project) = &self.project {
             for id in project.ids()?.into_iter().take(limit) {
@@ -99,6 +99,8 @@ impl Library {
                     self.entries.push(run.into());
                 }
             }
+        } else {
+            self.entries = super::chat::list(home, limit)?;
         }
         Ok(())
     }
@@ -128,6 +130,8 @@ impl Desktop {
         };
         if let Some(path) = path {
             self.open(Some(&path))?;
+        } else {
+            self.library.refresh(&self.home, 24)?;
         }
         Ok(())
     }
@@ -147,18 +151,20 @@ impl Desktop {
         }
         self.library.active = project.is_some();
         self.library.project = project;
-        self.library.refresh(24)?;
+        self.library.refresh(&self.home, 24)?;
         self.library.save(&self.home)
     }
 
     pub(super) fn search(&mut self) -> Result<()> {
-        self.library.refresh(usize::MAX)?;
+        self.library.refresh(&self.home, usize::MAX)?;
         self.sheet = Some(Sheet::Search);
         Ok(())
     }
 
     pub(super) fn restore(&mut self, id: &str) -> Result<()> {
-        let repo = self.library.project.as_ref().context("请先打开项目")?;
+        let Some(repo) = self.library.project.as_ref() else {
+            return self.reopen_chat(id);
+        };
         let items = repo.read(id, None)?;
         let state = State::from(&items)?;
         let summary = Summary::new(id, &items)?;
@@ -217,7 +223,7 @@ impl Desktop {
         if self.example.is_some() {
             Ok(())
         } else {
-            self.library.refresh(24)
+            self.library.refresh(&self.home, 24)
         }
     }
 }

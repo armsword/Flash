@@ -13,6 +13,7 @@ fn icon(name: &str) -> Markup {
         }
         "play" => "M7 4l13 8-13 8V4Z",
         "attach" => "M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 1 1 5.6 5.6l-9 9a2 2 0 1 1-2.8-2.8l8-8",
+        "history" => "M3 10a9 9 0 1 1 1.5 7M3 4v6h6m3-3v5l3 2",
         "key" => "M13 13a6 6 0 1 0-2-2l-8 8v3h4v-3h3v-3h2Zm3-6h.1",
         "diff" => {
             "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 10h4m-2-2v4m-2 4h6"
@@ -192,7 +193,7 @@ impl Desktop {
             .is_some_and(|p| p.auth() == Auth::ChatGpt)
     }
 
-    fn title(&self) -> &str {
+    pub(super) fn title(&self) -> &str {
         self.messages
             .iter()
             .find_map(|msg| match msg {
@@ -207,7 +208,7 @@ impl Desktop {
             .brand { (bolt()) "Flash" }
             button.item data-do="new" {(icon("new")) "新对话" kbd {"⌘ N"}}
             button.item data-do="open" {(icon("open")) "打开项目" kbd {"⌘ O"}}
-            @if self.library.project.is_some() {
+            @if self.library.project.is_some() || self.profile.is_some() {
                 button.item data-do="search" {(icon("search")) "搜索会话" kbd {"⌘ K"}}
             }
             .threads {
@@ -223,15 +224,24 @@ impl Desktop {
                         }
                     }
                 }
-                @if self.library.project.is_some() {
-                    .group {"最近会话"}
+                @if self.library.project.is_some() || self.profile.is_some() {
+                    .group { @if self.library.project.is_some() {"最近任务"} @else {"最近会话"} }
+                    @if self.library.project.is_none() && self.chat.id.is_none() && !self.messages.is_empty() {
+                        button.item.current data-do="focus" {(icon("chat")) span.cut {(self.title())}}
+                    }
                     @for entry in self.library.entries.iter().take(24) {
-                        button.item.current[self.library.latest.as_ref().is_some_and(|r|r.id==entry.id)] data-do="restore" data-value=(entry.id) title=(entry.label) {
+                        button.item.current[self.library.latest.as_ref().is_some_and(|r|r.id==entry.id) || self.chat.id.as_ref()==Some(&entry.id)] data-do="restore" data-value=(entry.id) title=(entry.label) {
                             (icon("chat")) span.cut {(entry.label)}
                             @if matches!(entry.status,"paused"|"open"|"check_pending") { i.dot title="已暂停" {} }
                         }
                     }
-                    @if self.library.entries.is_empty() { .empty-list {"项目中的任务会保存在这里"} }
+                    @if self.library.entries.is_empty() && self.messages.is_empty() {
+                        .empty-list {
+                            @if self.library.project.is_some() {"项目中的任务会保存在这里"}
+                            @else if self.temporary() {"本次对话不会保存"}
+                            @else {"Flash 会在本机保留对话记录"}
+                        }
+                    }
                 } @else if !self.messages.is_empty() {
                     .group {"当前会话"}
                     button.item.current data-do="focus" {(icon("chat")) span.cut {(self.title())}}
@@ -347,8 +357,8 @@ impl Desktop {
                         }
                         Sheet::Confirm(preview) => {(changes::confirm(self,preview))}
                         Sheet::Search => {
-                            h2 #dialog-title {"搜索项目会话"}
-                            @if self.library.project.is_none() {
+                            h2 #dialog-title {@if self.library.project.is_none() {"搜索本机对话"} @else {"搜索项目会话"}}
+                            @if self.library.project.is_none() && self.profile.is_none() {
                                 p {"先打开项目，即可查看本地记录。"}
                                 button.primary data-do="open" {(icon("folder")) "打开项目"}
                             } @else {
@@ -467,6 +477,15 @@ impl Desktop {
                 (icon("right"))
             }
             span.cut {(self.title())}
+            @if self.library.project.is_none() && self.profile.is_some() && self.example.is_none() {
+                .spacer {}
+                @if self.messages.is_empty() && self.profile.as_ref().is_some_and(|p|p.auth()!=Auth::Session) {
+                    button.privacy.active[self.temporary()] data-do="temporary" title="切换是否保存本次普通对话" {
+                        (icon("history"))
+                        @if self.temporary() {"临时对话"} @else {"本机保存"}
+                    }
+                } @else if self.temporary() { small {"临时对话"} }
+            }
         };
         let rows = html! { @for msg in &self.messages { (row(msg)) } };
         json!({

@@ -329,3 +329,53 @@ async fn offline_example_requires_confirmation_and_cannot_publish() -> Result<()
     assert!(!repo.path().join("src/lib.rs").exists());
     Ok(())
 }
+
+#[test]
+fn local_chats_restore_complete_pairs_and_keep_temporary_answers_off_disk() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    app.startup(None)?;
+    app.activate(Profile::chatgpt("sample".into())?)?;
+    let reply = |app: &mut Desktop, q: &str, a: &str| {
+        app.messages.push(Message::User(q.into()));
+        app.finish(Completion::Answer(Outcome::Text(a.into()), q.into()))
+    };
+    reply(&mut app, "one", "first")?;
+    reply(&mut app, "two", "second")?;
+    let id = app.chat.id.as_ref().unwrap().clone();
+    let path = home.path().join("chats").join(&id);
+    assert_eq!(std::fs::metadata(&path)?.permissions().mode() & 0o077, 0);
+    let mut second = Desktop::new(home.path().into());
+    second.startup(None)?;
+    assert_eq!(second.library.entries.len(), 1);
+    second.request(Request::Restore(id.clone()))?;
+    assert_eq!(
+        second.dialogue.pairs().collect::<Vec<_>>(),
+        vec![("one", "first"), ("two", "second")]
+    );
+    reply(&mut second, "three", "third")?;
+    assert!(reply(&mut app, "stale", "not persisted").is_err());
+    assert!(!std::fs::read_to_string(&path)?.contains("not persisted"));
+    app.request(Request::New)?;
+    app.request(Request::Temporary)?;
+    reply(&mut app, "private", "temporary")?;
+    assert_eq!(std::fs::read_dir(home.path().join("chats"))?.count(), 1);
+    assert!(!std::fs::read_to_string(&path)?.contains("temporary"));
+    assert!(
+        app.request(Request::Restore("../settings/model.json".into()))
+            .is_err()
+    );
+    app.request(Request::Restore(id))?;
+    assert_eq!(app.dialogue.pairs().count(), 3);
+    app.profile = Some(Profile::new(
+        flash::model::Config {
+            base_url: "http://127.0.0.1:12345/v1".into(),
+            ..app.profile.unwrap().config().clone()
+        },
+        Auth::None,
+        None,
+    )?);
+    assert!(app.request(Request::Send("never forward".into())).is_err());
+    Ok(())
+}

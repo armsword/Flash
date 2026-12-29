@@ -328,3 +328,7 @@ body:has(#inspector:not(:empty)) #receipt { width: calc(100% - 40px); }
 .example #dock, body:not(.example) .stop-example { display: none; }
 .stop-example { font-size: 13px; height: 32px; margin-left: auto; }
 .sheet p + p { margin-top: -6px; }
+
+.privacy { color: var(--muted); padding: 5px 9px; gap: 6px; white-space: nowrap; font-size: 12px; font-weight: 450; }
+.privacy .icon { width: 15px; }
+.privacy.active { background: var(--wash); color: var(--accent); }

@@ -1,6 +1,7 @@
 //! Only typed operator actions cross into the controller. The view receives
 //! display fragments and text deltas, never a Profile or a server response.
 mod api;
+mod chat;
 mod check;
 mod library;
 mod resume;
@@ -27,6 +28,7 @@ enum Request {
     Ready,
     Drag,
     New,
+    Temporary,
     Demo,
     RunDemo,
     Open,
@@ -91,6 +93,7 @@ struct Desktop {
     check: Option<String>,
     messages: Vec<Message>,
     dialogue: Dialogue,
+    chat: chat::Session,
     sheet: Option<Sheet>,
     error: Option<String>,
     status: Option<String>,
@@ -166,6 +169,7 @@ impl Desktop {
             check: None,
             messages: vec![],
             dialogue: Dialogue::default(),
+            chat: Default::default(),
             sheet: None,
             error,
             status: None,
@@ -183,6 +187,7 @@ impl Desktop {
         self.show_diff = false;
         self.check = None;
         self.dialogue = Dialogue::default();
+        self.chat = Default::default();
         self.sheet = None;
         self.generation += 1;
     }
@@ -214,6 +219,9 @@ impl Desktop {
         }
         match action {
             Request::New => self.reset(),
+            Request::Temporary if self.library.project.is_none() && self.messages.is_empty() => {
+                self.chat.temporary = !self.chat.temporary;
+            }
             Request::Demo if self.messages.is_empty() => self.sheet = Some(Sheet::Demo),
             Request::RunDemo if matches!(self.sheet, Some(Sheet::Demo)) => {
                 let dir = tempfile::tempdir()?;
@@ -302,8 +310,8 @@ impl Desktop {
                 }
                 let client = profile.connect(&self.home)?;
                 let history = self.dialogue.clone();
+                self.library.origin = Some(profile.config().clone());
                 let job = if let Some(project) = self.library.project.clone() {
-                    self.library.origin = Some(profile.config().clone());
                     Job::Task {
                         project,
                         client,
@@ -353,8 +361,7 @@ impl Desktop {
                 self.sheet = None;
             }
             Completion::Answer(Outcome::Text(answer), text) => {
-                self.dialogue.remember(&text, &answer);
-                self.messages.push(Message::Answer(answer));
+                self.remember_chat(text, answer)?;
             }
             Completion::Answer(Outcome::Cancelled, _) => self
                 .messages

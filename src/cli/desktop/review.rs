@@ -114,7 +114,7 @@ impl Desktop {
         if self.library.latest.as_ref().is_some_and(|r| r.id == now.id) {
             self.library.latest = Some(updated);
         }
-        self.library.refresh(24)?;
+        self.library.refresh(&self.home, 24)?;
         result?;
         self.messages.push(Message::Note(
             match now.direction {
