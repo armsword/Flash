@@ -48,6 +48,45 @@ fn observed(log: &Log) -> BTreeSet<String> {
     seen
 }
 
+// Ignore transport-specific call IDs. Only repeated batches against the same
+// tree count. An explicit resume starts a new observation window.
+fn stalled(records: &[Item], tree: &str) -> bool {
+    let mut previous = None;
+    let mut count = 0;
+    for item in records.iter().rev() {
+        match &item.event {
+            Event::Resumed { .. } => break,
+            Event::Result { output } if output.tree != tree => break,
+            Event::Assistant { reply, .. } => {
+                if reply.calls.is_empty() {
+                    break;
+                }
+                let calls = reply
+                    .calls
+                    .iter()
+                    .map(|call| {
+                        (
+                            &call.name,
+                            serde_json::from_str::<serde_json::Value>(&call.arguments)
+                                .unwrap_or_default(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                if previous.as_ref().is_some_and(|p| p != &calls) {
+                    break;
+                }
+                previous = Some(calls);
+                count += 1;
+                if count == 3 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 impl Driver<'_> {
     pub fn commit(&mut self, event: Event) -> Result<()> {
         self.observer.committed(self.log.append(event)?);
@@ -97,6 +136,9 @@ impl Driver<'_> {
                 Action::Pause(reason) => return self.pause(reason),
                 Action::Finish => return self.commit(Event::Done),
                 Action::Request => {
+                    if stalled(self.log.records(), state.tree) {
+                        return self.pause("three identical tool batches on the same revision; review or fork this run");
+                    }
                     let prompt = build_prompt(self.store, &base, &tree, self.log.records())?;
                     self.commit(Event::Request {
                         input_bytes: prompt.input_bytes,
@@ -356,6 +398,39 @@ mod tests {
         let state = State::from(log.records())?;
         assert_eq!(state.status(), "no_changes");
         assert!(state.last_check.is_some_and(check::Check::passed));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn changing_transport_ids_cannot_hide_a_stalled_loop() -> Result<()> {
+        let (_tmp, store, mut log, _) = setup("true")?;
+        let mut model = Script::default();
+        for n in 0..3 {
+            model.replies.push_back(Ok(Response::new(
+                "".into(),
+                vec![Call {
+                    name: "list".into(),
+                    id: n.to_string(),
+                    arguments: "{}".into(),
+                }],
+            )));
+        }
+        let mut driver = Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        };
+        driver.drive(&mut model).await?;
+        assert!(
+            State::from(driver.log.records())?
+                .paused
+                .unwrap()
+                .contains("identical")
+        );
+        driver.resume(0, false)?;
+        model.replies.push_back(Ok(answer()));
+        driver.drive(&mut model).await?;
+        assert!(State::from(driver.log.records())?.done);
         Ok(())
     }
 
