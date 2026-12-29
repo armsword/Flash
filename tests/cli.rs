@@ -629,3 +629,63 @@ fn loopback_events_keep_private_fields_out_of_both_streams() {
     );
     assert_eq!(events.last().unwrap()["type"], "end");
 }
+
+#[test]
+fn loopback_interrupt_check_kills_descendants_and_needs_explicit_retry() {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+    let f = Fixture::new();
+    let mark = f.home.path().join("started");
+    let escaped = f.home.path().join("late");
+    let command = format!(
+        "if test -f '{0}'; then echo repeated >>'{0}'; exit 0; fi; echo once >'{0}'; (sleep 1; echo late >'{1}') & wait",
+        mark.display(),
+        escaped.display()
+    );
+    let (url, server) = serve(vec![response("ready", &[])]);
+    let child = f
+        .flash()
+        .args([
+            "run",
+            "test",
+            "--base-url",
+            &url,
+            "--model",
+            "fixture",
+            "--check",
+            &command,
+            "--json",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !mark.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "check failed to start"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    kill_process(Pid::from_raw(child.id() as i32).unwrap(), Signal::INT).unwrap();
+    let out = child.wait_with_output().unwrap();
+    server.join().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    let paused: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let id = paused["id"].as_str().unwrap();
+    assert_eq!(paused["status"], "check_pending");
+    let refused = f.flash().args(["resume", id]).output().unwrap();
+    assert!(!refused.status.success());
+    assert_eq!(fs::read(&mark).unwrap(), b"once\n");
+    let ok = f.json(&["resume", id, "--retry-check"]);
+    assert_eq!(ok["passed"], true);
+    assert_eq!(ok["requests"], 1);
+    assert_eq!(fs::read(mark).unwrap(), b"once\nrepeated\n");
+    thread::sleep(Duration::from_millis(1100));
+    assert!(!escaped.exists(), "descendant outlived cancellation");
+}
