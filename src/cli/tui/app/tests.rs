@@ -57,3 +57,53 @@ fn command_selection_and_tiny_resizes_do_not_lose_input() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn history_restores_visible_pairs_but_does_not_arm_prior_checks() -> Result<()> {
+    use flash::{
+        model::Response,
+        run::{Dialogue, Event},
+    };
+    let tmp = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(tmp.path())
+            .status()?
+            .success()
+    );
+    let mut app = App::new(tmp.path(), state.path().to_owned())?;
+    let mut history = Dialogue::default();
+    history.remember("earlier", "original answer");
+    let config = Config {
+        base_url: "http://127.0.0.1:8888/v1".into(),
+        model: "sample".into(),
+        structured: false,
+        request_timeout: 20,
+        max_output_tokens: None,
+    };
+    let (id, mut log) = app.repo()?.turn(
+        "new".into(),
+        config,
+        history,
+        None,
+        Mode::Propose,
+        Some("true".into()),
+    )?;
+    log.append(Event::Assistant {
+        reply: Response::new("latest answer".into(), vec![]),
+        elapsed_ms: 1,
+    })?;
+    log.append(Event::Done)?;
+    drop(log);
+    app.check = Some("old-command".to_owned());
+    app.restore(&id)?;
+    assert_eq!(
+        app.history.pairs().collect::<Vec<_>>(),
+        [("earlier", "original answer"), ("new", "latest answer")]
+    );
+    assert!(app.check.is_none());
+    assert_eq!(app.repo()?.read(&id, None)?.len(), 3);
+    Ok(())
+}

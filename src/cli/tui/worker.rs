@@ -204,3 +204,21 @@ async fn drive(
         log.records(),
     )?)))
 }
+
+pub fn replay(items: &[Item]) -> Vec<Message> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut observer = Reporter(tx);
+    for end in 1..=items.len() {
+        observer.observe(&items[..end]);
+    }
+    let mut rows = vec![];
+    while let Ok(update) = rx.try_recv() {
+        if let Update::Row(row) = update {
+            if matches!(&row,Message::Answer(s) if s.trim().is_empty()) {
+                continue;
+            }
+            rows.push(row);
+        }
+    }
+    rows
+}

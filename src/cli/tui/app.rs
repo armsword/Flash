@@ -8,10 +8,11 @@ use super::{
 use anyhow::{Context, Result, bail, ensure};
 use crossterm::event::{Event, KeyCode as K, KeyModifiers as M};
 use flash::{
+    model::Config,
     profile::Profile,
     project::Project,
     review::Summary,
-    run::{Dialogue, Direction, Mode},
+    run::{Dialogue, Direction, Mode, State},
 };
 use std::{
     env,
@@ -40,6 +41,7 @@ pub struct App {
     pub check: Option<String>,
     pub latest: Option<String>,
     applied: Vec<String>,
+    origin: Option<Config>,
     pub choice: usize,
     pub input_width: u16,
     pub page: usize,
@@ -52,6 +54,7 @@ pub struct App {
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("/model", "配置模型和密钥"),
+    ("/history", "查找本地任务    Ctrl+R"),
     ("/new", "开始新对话，历史任务保留"),
     ("/mode", "切换编程和只读模式"),
     ("/check", "设置检查命令并验证补丁"),
@@ -96,6 +99,7 @@ impl App {
             check: None,
             latest: None,
             applied: vec![],
+            origin: None,
             choice: 0,
             input_width: 72,
             page: 10,
@@ -112,6 +116,7 @@ impl App {
         self.draft = None;
         self.latest = None;
         self.applied.clear();
+        self.origin = None;
         self.rows.clear();
         self.previous.clear();
         self.recall = None;
@@ -222,6 +227,7 @@ impl App {
                 }
             }
             K::Char('d') if ctrl && !busy && self.editor.text().is_empty() => return Intent::Quit,
+            K::Char('r') if ctrl && !busy => return Intent::Send("/history".into()),
             K::Char('o') if ctrl && !busy => return Intent::Send("/details".into()),
             K::Char('g') if ctrl && !busy => return Intent::Send("/diff".into()),
             K::BackTab if !busy => self.toggle(),
@@ -382,6 +388,17 @@ impl App {
                         .await?;
                     }
                 }
+                "history" => {
+                    let project = self.repo()?;
+                    let selected = if !args.is_empty() {
+                        Some(project.resolve(Some(args.trim()))?)
+                    } else {
+                        super::history::select(screen, project).await?
+                    };
+                    if let Some(id) = selected {
+                        self.restore(&id)?;
+                    }
+                }
                 "details" => {
                     let id = self.latest.as_deref().context("当前对话还没有任务")?;
                     review::details(screen, self.repo()?, id).await?;
@@ -426,6 +443,12 @@ impl App {
             return Ok(());
         }
         let profile = self.profile.as_ref().unwrap();
+        if let Some(origin) = &self.origin {
+            ensure!(
+                origin.endpoint()? == profile.config().endpoint()?,
+                "历史任务使用不同服务。为避免转发记录，请用 /new 开始新对话"
+            );
+        }
         let client = profile.client()?;
         let history = self.history.clone();
         let goal = input.to_owned();
@@ -458,6 +481,51 @@ impl App {
             self.previous.push(input.into());
         }
         self.execute(screen, job, input).await
+    }
+
+    fn restore(&mut self, id: &str) -> Result<()> {
+        let project = self.repo()?;
+        let items = project.read(id, None)?;
+        let state = State::from(&items)?;
+        let spec = state.spec;
+        let summary = Summary::new(id, &items)?;
+        let inherited = if spec.mode == Mode::Ask
+            && spec.base != state.tree
+            && let Some(parent) = &spec.parent
+        {
+            project
+                .summary(&parent.id)
+                .ok()
+                .filter(|parent| parent.tree == state.tree && parent.status != "applied")
+                .map(|s| s.id)
+        } else {
+            None
+        };
+        self.reset();
+        self.editor = Editor::default();
+        self.draft = inherited;
+        self.origin = (spec.mode != Mode::Demo).then(|| spec.provider.clone());
+        self.mode = if spec.mode == Mode::Ask {
+            Mode::Ask
+        } else {
+            Mode::Propose
+        };
+        self.history = spec.dialogue.clone().unwrap_or_default();
+        for (question, answer) in self.history.pairs() {
+            self.previous.push(question.into());
+            self.rows.push(Message::User(question.into()));
+            self.rows.push(Message::Answer(answer.into()));
+        }
+        if spec.mode != Mode::Demo {
+            self.previous.push(spec.goal.clone());
+            self.rows.push(Message::User(spec.goal.clone()));
+        } else {
+            self.rows.push(Message::Note("离线演示 · 固定脚本".into()));
+        }
+        self.rows.extend(super::worker::replay(&items));
+        self.finish(summary);
+        self.hint = "已打开本地记录 · Ctrl+O 查看详情".into();
+        Ok(())
     }
 
     async fn review(&mut self, screen: &mut Screen, requested: Option<Direction>) -> Result<()> {
@@ -567,7 +635,17 @@ impl App {
         if matches!(run.mode, Mode::Propose | Mode::Verify) {
             self.draft = (run.tree != run.base).then(|| run.id.clone());
         }
-        if run.mode == Mode::Verify {
+        if run.status == "applied" {
+            self.draft = None;
+            self.applied.push(run.id);
+            self.rows
+                .push(Message::Note("已应用补丁 · 用 /undo 撤销".into()));
+        } else if matches!(run.status, "open" | "check_pending" | "publishing") {
+            self.rows.push(Message::Problem(format!(
+                "任务未结束 · {} · Ctrl+O 查看详情",
+                run.id
+            )));
+        } else if run.mode == Mode::Verify {
             let status = match run.passed {
                 Some(true) => Message::Note("检查通过 · Ctrl+G 审阅当前补丁".into()),
                 Some(false) => {

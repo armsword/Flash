@@ -1,6 +1,7 @@
 mod app;
 mod check;
 mod editor;
+mod history;
 mod review;
 mod screen;
 mod setup;
