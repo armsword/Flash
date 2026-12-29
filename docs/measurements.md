@@ -36,16 +36,16 @@ requests and the same tree ID before and after the run.
 ## Process startup
 
 On one Apple Silicon Mac, both programs were native arm64 executables.
-Flash was built at `f614010` in release mode with Rust 1.94.1.
+Flash was built in release mode with Rust 1.94.1.
 The installed Maka CLI reported 0.3.0. The benchmark used a temporary home
 and repository. It alternated launch order, discarded five warm-ups and
 sampled 51 launches per command. Times include process creation and exit.
 
-| Measurement | Flash | Maka |
-| --- | ---: | ---: |
-| Main executable, bytes | 4,626,256 | 259,252,000 |
-| `--version` median / p95, ms | 2.120 / 2.497 | 10.827 / 11.213 |
-| `run --help` median / p95, ms | 2.195 / 2.360 | 10.947 / 11.361 |
+| Measurement | Flash `857a611` | Maka | Flash `f614010` | Maka in earlier run |
+| --- | ---: | ---: | ---: | ---: |
+| Main executable, bytes | 4,676,176 | 259,252,000 | 4,626,256 | 259,252,000 |
+| `--version` median / p95, ms | 2.234 / 3.009 | 11.516 / 11.828 | 2.120 / 2.497 | 10.827 / 11.213 |
+| `run --help` median / p95, ms | 2.209 / 2.468 | 11.277 / 11.869 | 2.195 / 2.360 | 10.947 / 11.361 |
 
 The binaries bundle different capabilities. These numbers cannot establish
 relative agent quality, prompt latency or task success. No existing Maka
@@ -62,7 +62,8 @@ cargo run --locked --example measure -- ./target/release/flash "$(command -v mak
 With a single offline demo run, replay at `cdd2c2e` took 17.687 ms median
 for `show --json` and 17.274 ms for `diff`. After
 skipping Git startup for known checkouts, the same benchmark at `f614010`
-measured 2.671 ms and 2.607 ms respectively. Both made zero model requests.
+measured 2.671 ms and 2.607 ms respectively. At `857a611` those times were
+3.028 ms and 2.932 ms. Both commands made zero model requests.
 
 ## One complete headless turn
 
@@ -73,15 +74,15 @@ programs must return exactly `OK` and a newline. No model inference or tool
 use is involved. Initialization of the temporary Maka root is outside the
 timer. No host is started in advance. The CLI handles its normal lifecycle.
 
-The release binary at `f614010` and Maka 0.3.0 ran in alternating order on
+Each Flash build and Maka 0.3.0 ran in alternating order on
 the same Apple Silicon Mac. After two warm-ups per binary, the medians
 over eleven runs per binary were as follows.
 
-| From process launch | Flash | Maka |
-| --- | ---: | ---: |
-| Until the fixture received the task, ms | 23.273 | 285.993 |
-| Until the process exited, ms | 28.871 | 293.514 |
-| Task request body including tool definitions, bytes | 3,551 | 16,116 |
+| From process launch | Flash `857a611` | Maka | Flash `f614010` | Maka in earlier run |
+| --- | ---: | ---: | ---: | ---: |
+| Until the fixture received the task, ms | 28.093 | 294.866 | 23.273 | 285.993 |
+| Until the process exited, ms | 33.346 | 302.745 | 28.871 | 293.514 |
+| Task request body including tool definitions, bytes | 3,551 | 16,116 | 3,551 | 16,116 |
 
 This measures the overhead of starting a new headless task in a tiny
 repository. An attached host, larger checkout or real inference can change
@@ -103,14 +104,14 @@ uses its Code Mode `Read` and `Edit` tools. The timer includes a separate
 The fixture checks the exact file contents and restores the input outside
 the timer. A failed check stops the benchmark.
 
-These are medians for Flash `f614010` and Maka 0.3.0 on the same Mac,
+These are medians for two Flash builds and Maka 0.3.0 on the same Mac,
 with two warm-ups and eleven measured tasks each, alternating order.
 
-| Measurement | Flash | Maka |
-| --- | ---: | ---: |
-| Launch to first request, ms | 24.105 | 286.298 |
-| Launch to completed edit, ms | 50.946 | 360.062 |
-| Combined body bytes of the three task requests | 11,500 | 50,009 |
+| Measurement | Flash `857a611` | Maka | Flash `f614010` | Maka in earlier run |
+| --- | ---: | ---: | ---: | ---: |
+| Launch to first request, ms | 28.006 | 294.008 | 24.105 | 286.298 |
+| Launch to completed edit, ms | 58.511 | 376.486 | 50.946 | 360.062 |
+| Combined body bytes of the three task requests | 11,500 | 50,009 | 11,500 | 50,009 |
 
 Both programs actually read and edit the file. The decisions are scripted.
 This measures tool and process overhead on one small input. It excludes
