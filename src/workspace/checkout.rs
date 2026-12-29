@@ -11,6 +11,7 @@ use std::{
     os::unix::{ffi::OsStringExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
 pub(super) fn git(dir: &Path) -> Command {
@@ -126,35 +127,36 @@ impl Store {
             ],
         )?;
         let root = File::open(root)?;
-        let mut tree = Tree::new();
-        let mut total = 0;
-        let mut skipped = 0;
-        for raw in names.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let files = names
+            .split(|b| *b == 0)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        let total = AtomicUsize::new(0);
+        let count = AtomicUsize::new(0);
+        let entries = super::map_files(&files, |raw| {
             let Ok(name) = std::str::from_utf8(raw) else {
-                skipped += 1;
-                continue;
+                return Ok(None);
             };
             if !allowed(name) || scope.excludes(name) {
-                skipped += 1;
-                continue;
+                return Ok(None);
             }
             let context = || format!("capture {name:?}");
             let Some((dir, leaf)) = parent(&root, name, false).with_context(context)? else {
-                skipped += 1;
-                continue;
+                return Ok(None);
             };
-            match read_at(&dir, leaf).with_context(context)? {
-                Node::Missing | Node::Special => skipped += 1,
-                Node::Regular(entry, data) => {
-                    total += data.len();
-                    if total > MAX_BYTES || tree.len() >= MAX_FILES {
-                        bail!("snapshot exceeds 512 MiB or 50000 files")
-                    }
-                    self.write_object(&entry.id, &data)?;
-                    tree.insert(name.to_owned(), entry);
-                }
+            let Node::Regular(entry, data) = read_at(&dir, leaf).with_context(context)? else {
+                return Ok(None);
+            };
+            if total.fetch_add(data.len(), Relaxed) + data.len() > MAX_BYTES
+                || count.fetch_add(1, Relaxed) >= MAX_FILES
+            {
+                bail!("snapshot exceeds 512 MiB or 50000 files")
             }
-        }
+            self.write_object(&entry.id, &data)?;
+            Ok(Some((name.to_owned(), entry)))
+        })?;
+        let skipped = entries.iter().filter(|file| file.is_none()).count();
+        let tree = entries.into_iter().flatten().collect();
         validate(&tree)?;
         self.finish_objects(tree.values().map(|entry| entry.id.as_str()))?;
         Ok((tree, skipped))

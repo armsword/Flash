@@ -143,6 +143,38 @@ impl Store {
     }
 }
 
+// Use a small, fixed upper bound for filesystem concurrency. A worker can
+// hold a complete 16 MiB object. Return results in the original file order.
+fn map_files<T: Sync, U: Send>(
+    files: &[T],
+    visit: impl Fn(&T) -> Result<U> + Sync,
+) -> Result<Vec<U>> {
+    if files.len() < 256 {
+        return files.iter().map(visit).collect();
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(4);
+    let visit = &visit;
+    std::thread::scope(|scope| {
+        let mut tasks = Vec::with_capacity(workers);
+        for chunk in files.chunks(files.len().div_ceil(workers)) {
+            let task = std::thread::Builder::new().spawn_scoped(scope, move || {
+                chunk.iter().map(visit).collect::<Result<Vec<_>>>()
+            })?;
+            tasks.push(task);
+        }
+        let mut results = Vec::with_capacity(files.len());
+        for task in tasks {
+            results.extend(
+                task.join()
+                    .map_err(|_| anyhow::anyhow!("file worker panicked"))??,
+            );
+        }
+        Ok(results)
+    })
+}
+
 pub(crate) fn validate(tree: &Tree) -> Result<()> {
     ensure!(
         tree.len() <= MAX_FILES,
@@ -263,25 +295,40 @@ mod tests {
         let root = repo.path();
         assert!(git(root).args(["init", "-q"]).status()?.success());
         let store = Store(home.path().into());
-        for i in 0..64 {
+        for i in 0..320 {
             fs::write(root.join(format!("file-{i}")), format!("text-{}", i % 32))?;
         }
+        fs::write(root.join(".env"), "private")?;
+        symlink("file-0", root.join("link"))?;
         let first = std::thread::scope(|scope| -> Result<Tree> {
             let other = scope.spawn(|| store.capture(root));
             let (tree, skipped) = store.capture(root)?;
-            assert_eq!(skipped, 0);
+            assert_eq!(skipped, 2);
             assert_eq!(tree, other.join().unwrap()?.0);
             Ok(tree)
         })?;
-        assert_eq!(first.len(), 64);
+        assert_eq!(first.len(), 320);
         let id = &first["file-0"].id;
         fs::write(store.path(id)?, b"torn")?;
         assert!(store.get(id).is_err());
         let (again, _) = store.capture(root)?;
         assert_eq!(first, again);
+        let copy = home.path().join("copy");
+        store.materialize(&copy, &again)?;
         for (path, entry) in again {
-            assert_eq!(store.get(&entry.id)?, fs::read(root.join(path))?);
+            assert_eq!(store.get(&entry.id)?, fs::read(root.join(&path))?);
+            assert_eq!(fs::read(copy.join(&path))?, fs::read(root.join(path))?);
         }
+        assert!(!copy.join(".env").exists() && !copy.join("link").exists());
+        let oversized = File::create(root.join("oversized"))?;
+        oversized.set_len((MAX_FILE + 1) as u64)?;
+        assert!(
+            store
+                .capture(root)
+                .unwrap_err()
+                .to_string()
+                .contains("oversized")
+        );
         Ok(())
     }
 
