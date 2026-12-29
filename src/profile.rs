@@ -236,6 +236,24 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "writes and removes an isolated synthetic macOS keychain item"]
+    fn keychain_round_trip_leaves_no_secret_in_settings() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = root.path();
+        let dir = directory(home)?;
+        let profile = Profile::new(config(), Auth::Saved, Some("synthetic-flash-canary".into()))?;
+        let account = account(&dir, profile.config().endpoint()?.as_str());
+        profile.save(home)?;
+        let result = Profile::load(home);
+        security_framework::passwords::delete_generic_password(SERVICE, &account)?;
+        let restored = result?.context("profile missing")?;
+        assert!(restored.key == profile.key);
+        assert!(!fs::read_to_string(dir.join("model.json"))?.contains("synthetic-flash-canary"));
+        Ok(())
+    }
+
     #[test]
     fn profile_round_trip_and_session_only_keys() -> Result<()> {
         let root = tempfile::tempdir()?;
