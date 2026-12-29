@@ -125,3 +125,33 @@ All three runs at `706e284` stopped after unsupported completion claims.
 None produced an acceptable patch. With no output cap in an earlier
 exploratory run, one generation on the stock task exceeded 300 seconds.
 That experiment was stopped and is excluded from the table.
+
+To include the initial failing output in the first model request, use a
+fresh directory and pass `--check-first` to the trial runner.
+
+```sh
+cargo run --locked --example trials -- ./target/release/flash "$(mktemp -d)/trials" --check-first
+```
+
+Each cell below gives the outcome and number of model requests. A pass
+includes the additional assertions, application and undo. An overflow
+means the visible check passed but the independent check failed.
+
+| Flash | Reasoning budget | Initial failure sent | Stock | Unicode | Pages | Accepted |
+| --- | ---: | --- | --- | --- | --- | ---: |
+| `706e284` | 0 | No | Paused (4) | Paused (3) | Paused (3) | 0/3 |
+| `760f699` | 0 | No | Passed (2) | Paused (4) | Paused (4) | 1/3 |
+| `760f699` | 256 | No | Passed (3) | Passed (4) | Overflow (2) | 2/3 |
+| `0ff0900` | 256 | Yes | Passed (5) | Paused (7) | Overflow (2) | 1/3 |
+
+With `--structured --stop-on-pass`, the later harness requires an action
+or an explicit blocker. It preserves argument order and returns current
+text after a stale edit. The last two rows used `--reasoning on
+--reasoning-budget 256` on the server. Both generated an addition that
+overflowed on `usize::MAX`. The independent check caught both patches
+before publication with zero additional model requests.
+
+These are individual runs on three tasks. Settings and code changed
+between runs. No row estimates a general success rate. Prechecking can
+save all requests when a test is already green. In these trials the
+extra failure output did not improve acceptance.

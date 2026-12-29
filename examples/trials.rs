@@ -1,8 +1,26 @@
 //! Run a small repair suite against a configured model. Only the visible
 //! check is available during generation. Keep each run for offline review.
 use anyhow::{Context, Result, ensure};
+use clap::Parser;
 use serde_json::{Value, json};
-use std::{env, fs, path::Path, process::Command, time::Instant};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Instant,
+};
+
+#[derive(Parser)]
+#[command(about = "Evaluate Rust repairs with real model calls and local checks")]
+struct Options {
+    /// Flash executable
+    bin: PathBuf,
+    /// New directory for evidence, outside the checkout
+    output: PathBuf,
+    /// Send the initial failure to the model
+    #[arg(long)]
+    check_first: bool,
+}
 
 struct Trial {
     name: &'static str,
@@ -44,7 +62,7 @@ fn suite(assertions: &str) -> String {
 
 const CHECK: &str = r#"rustc --test contract.rs -o "$TMPDIR/contract" && "$TMPDIR/contract""#;
 
-fn trial(bin: &Path, output: &Path, case: &Trial) -> Result<bool> {
+fn trial(bin: &Path, output: &Path, case: &Trial, check_first: bool) -> Result<bool> {
     let repo = output.join(case.name);
     fs::create_dir_all(repo.join("src"))?;
     ensure!(
@@ -78,8 +96,7 @@ fn trial(bin: &Path, output: &Path, case: &Trial) -> Result<bool> {
         "Fix src/lib.rs. {} Read the file and edit just the expression. Keep the function signature.",
         case.task
     );
-    let start = Instant::now();
-    let run = invoke(&[
+    let mut args = vec![
         "run",
         "--allow-write",
         "src/lib.rs",
@@ -89,15 +106,24 @@ fn trial(bin: &Path, output: &Path, case: &Trial) -> Result<bool> {
         "--max-requests",
         "7",
         &task,
-    ])?;
+    ];
+    if check_first {
+        args.push("--check-first");
+    }
+    let start = Instant::now();
+    let run = invoke(&args)?;
     let elapsed = start.elapsed();
     let id = run["id"].as_str().context("missing run id")?;
     ensure!(
         fs::read_to_string(&file)? == case.source,
         "unexpected checkout edit"
     );
-    let baseline = invoke(&["verify", id, "--at", "1"])?;
-    ensure!(baseline["passed"] == false, "baseline must fail");
+    let initial = if check_first {
+        run["initial_passed"].clone()
+    } else {
+        invoke(&["verify", id, "--at", "1"])?["passed"].clone()
+    };
+    ensure!(initial == false, "baseline must fail");
     let mut accepted = false;
     if run["status"] == "verified" {
         let assertions = format!("{} {}", case.visible, case.held_out);
@@ -124,7 +150,7 @@ fn trial(bin: &Path, output: &Path, case: &Trial) -> Result<bool> {
     }
     println!(
         "{}",
-        json!({"case":case.name, "id":id, "model":run["model"],"status":run["status"],
+        json!({"case":case.name, "check_first":check_first, "id":id, "model":run["model"],"status":run["status"],
         "requests":run["requests"],"tools":run["tools"],"usage":run["usage"],
         "elapsed_ms":elapsed.as_millis(), "accepted":accepted})
     );
@@ -132,19 +158,19 @@ fn trial(bin: &Path, output: &Path, case: &Trial) -> Result<bool> {
 }
 
 fn main() -> Result<()> {
-    let mut args = env::args_os().skip(1);
-    let bin = fs::canonicalize(
-        args.next()
-            .context("pass the Flash binary and a new results directory")?,
-    )?;
-    let output = args.next().context("pass a fresh results directory")?;
+    let Options {
+        bin,
+        output,
+        check_first,
+    } = Options::parse();
+    let bin = fs::canonicalize(bin)?;
     env::var("FLASH_BASE_URL").context("select an explicit FLASH_BASE_URL")?;
     env::var("FLASH_MODEL").context("select an explicit FLASH_MODEL")?;
     fs::create_dir(&output)?;
     let output = fs::canonicalize(output)?;
     let mut passed = 0;
     for case in TRIALS {
-        passed += usize::from(trial(&bin, &output, case)?);
+        passed += usize::from(trial(&bin, &output, case, check_first)?);
     }
     ensure!(
         passed == TRIALS.len(),
