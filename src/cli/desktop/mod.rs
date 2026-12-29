@@ -56,6 +56,7 @@ enum Request {
     Connect(api::ApiForm),
     Discover(api::ApiForm),
     Login,
+    Efforts,
     Select(String),
     ChooseEffort(String),
     BackToModels,
@@ -83,6 +84,7 @@ enum Sheet {
     Search,
     Settings,
     Login,
+    LoadingEfforts,
     Models,
     Effort(usize),
     Logout,
@@ -111,6 +113,7 @@ struct Desktop {
 
 enum Work {
     Login(Codex),
+    FetchEfforts(Codex),
     Discover(Profile),
     Logout(Codex),
     Run(Box<Job>, String),
@@ -128,6 +131,7 @@ impl Work {
         match self {
             Self::Discover(_) => "正在获取模型",
             Self::Login(_) => "正在等待浏览器授权",
+            Self::FetchEfforts(_) => "正在获取推理强度",
             Self::Logout(_) => "正在退出登录",
             Self::Run(..) => "正在准备",
         }
@@ -144,6 +148,13 @@ impl Work {
                 tokio::select! {
                     _ = stop => Completion::Discovered(Vec::new()),
                     result = client.models() => Completion::Discovered(result?),
+                }
+            }
+            Self::FetchEfforts(account) => {
+                // Changing a preference must never launch a new browser login.
+                tokio::select! {
+                    _ = stop => Completion::Catalog(None),
+                    result = account.catalog() => Completion::Catalog(Some(result?)),
                 }
             }
             Self::Login(account) => {
@@ -217,6 +228,16 @@ impl Desktop {
         self.profile = Some(profile);
         self.sheet = None;
         Ok(())
+    }
+
+    fn active_model_index(&self) -> Option<usize> {
+        let active = self
+            .profile
+            .as_ref()
+            .filter(|p| p.auth() == Auth::ChatGpt)?;
+        self.catalog
+            .iter()
+            .position(|model| model.id == active.config().model)
     }
 
     fn appearance(&mut self, settings: library::Appearance) -> Result<()> {
@@ -307,6 +328,21 @@ impl Desktop {
                 self.sheet = Some(Sheet::Login);
                 return Ok(Some(Work::Login(account)));
             }
+            Request::Efforts => {
+                ensure!(
+                    self.profile
+                        .as_ref()
+                        .is_some_and(|p| p.auth() == Auth::ChatGpt),
+                    "请先使用 ChatGPT 登录"
+                );
+                if let Some(index) = self.active_model_index() {
+                    self.sheet = Some(Sheet::Effort(index));
+                } else {
+                    let account = Codex::new(&self.home)?;
+                    self.sheet = Some(Sheet::LoadingEfforts);
+                    return Ok(Some(Work::FetchEfforts(account)));
+                }
+            }
             Request::Select(model) => {
                 ensure!(
                     matches!(self.sheet, Some(Sheet::Models)),
@@ -387,7 +423,16 @@ impl Desktop {
         match result {
             Completion::Catalog(Some(list)) => {
                 self.catalog = list;
-                self.sheet = Some(Sheet::Models);
+                if matches!(self.sheet, Some(Sheet::LoadingEfforts)) {
+                    if let Some(index) = self.active_model_index() {
+                        self.sheet = Some(Sheet::Effort(index));
+                    } else {
+                        self.sheet = Some(Sheet::Models);
+                        self.error = Some("当前模型已不在账号列表中，请重新选择".into());
+                    }
+                } else {
+                    self.sheet = Some(Sheet::Models);
+                }
             }
             Completion::Catalog(None) => self.sheet = None,
             Completion::Discovered(list) => self.discovered = list,
@@ -443,7 +488,7 @@ impl Desktop {
         let (stop, cancel) = oneshot::channel();
         let mut stop = Some(stop);
         let mut quit = false;
-        let login = matches!(job, Work::Login(_));
+        let catalog = matches!(job, Work::Login(_) | Work::FetchEfforts(_));
         let work = job.execute(tx, cancel);
         tokio::pin!(work);
         let result = loop {
@@ -473,10 +518,10 @@ impl Desktop {
             self.update(msg, send);
         }
         self.status = None;
-        if login && stop.is_none() {
+        if catalog && stop.is_none() {
             self.sheet = None;
         } else if let Err(e) = result.and_then(|done| self.finish(done)) {
-            if login {
+            if catalog {
                 self.sheet = Some(Sheet::Settings);
             }
             self.error = Some(format!("{e:#}"));

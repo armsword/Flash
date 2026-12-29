@@ -82,6 +82,42 @@ fn effort_selection_is_bound_to_a_model_and_only_committed_after_confirmation() 
 }
 
 #[test]
+fn active_model_effort_can_change_without_losing_the_conversation_or_reauthenticating() -> Result<()>
+{
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    assert!(!part(&app, "tools").contains("efforts"));
+    assert!(app.request(Request::Efforts).is_err());
+    app.activate(Profile::chatgpt("sample-model".into())?)?;
+    app.messages.push(Message::User("正在讨论的问题".into()));
+    let generation = app.generation;
+    assert!(part(&app, "tools").contains("推理强度 · 默认"));
+    // Simulate the response after a restart. This test needs no Codex installation.
+    app.sheet = Some(Sheet::LoadingEfforts);
+    app.finish(Completion::Catalog(Some(available_models())))?;
+    assert!(part(&app, "modal").contains("Ultra"));
+    app.request(Request::ChooseEffort("max".into()))?;
+    assert!(part(&app, "tools").contains("推理强度 · Max"));
+    app.request(Request::Settings)?;
+    assert!(part(&app, "modal").contains("Max"));
+    assert!(app.request(Request::Efforts)?.is_none());
+    assert!(part(&app, "modal").contains(r#"data-value="max" title="max" aria-pressed="true""#));
+    app.request(Request::ChooseEffort("high".into()))?;
+    assert_eq!(app.generation, generation);
+    assert!(part(&app, "transcript").contains("正在讨论的问题"));
+    assert!(part(&Desktop::new(home.path().into()), "tools").contains("推理强度 · 高"));
+    app.sheet = Some(Sheet::LoadingEfforts);
+    app.finish(Completion::Catalog(Some(vec![account_model(
+        "other",
+        &["max"],
+    )])))?;
+    assert!(matches!(app.sheet, Some(Sheet::Models)));
+    assert!(part(&app, "notice").contains("当前模型"));
+    assert!(app.request(Request::ChooseEffort("max".into())).is_err());
+    Ok(())
+}
+
+#[test]
 fn choose_only_from_account_and_restore_selection() -> Result<()> {
     let home = tempdir()?;
     let mut app = Desktop::new(home.path().to_owned());
@@ -187,6 +223,12 @@ async fn desktop_previews() -> Result<()> {
     save("effort", &app)?;
     app.request(Request::ChooseEffort("xhigh".into()))?;
     save("empty", &app)?;
+    app.request(Request::Efforts)?;
+    save("chosen", &app)?;
+    app.request(Request::Dismiss)?;
+    app.request(Request::Settings)?;
+    save("managed", &app)?;
+    app.request(Request::Dismiss)?;
     app.messages.push(Message::User(
         "怎样用 Rust 定义一个矩形，并计算它的面积？".into(),
     ));

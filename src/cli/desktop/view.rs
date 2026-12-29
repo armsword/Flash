@@ -314,7 +314,12 @@ impl Desktop {
             button.account data-do="settings" title="模型与账号  ⌘," {
                 .avatar.live[self.profile.is_some()] {(icon("model"))}
                 .cut { b {(self.model().unwrap_or("连接模型"))}
-                    small { @if self.managed() {"OpenAI · ChatGPT" @if let Some(level) = self.selected_effort() { " · " (level) } } @else if self.profile.is_some() {"模型设置"} @else {"尚未配置"} }
+                    small.cut {
+                        @if let Some(level) = self.selected_effort() { "ChatGPT · " (level) }
+                        @else if self.managed() {"OpenAI · ChatGPT"}
+                        @else if self.profile.is_some() {"模型设置"}
+                        @else {"尚未配置"}
+                    }
                 }
                 (icon("settings"))
             }
@@ -351,6 +356,12 @@ impl Desktop {
                 button.chip data-do="open" {(icon("folder")) "打开项目"}
             }
             button.chip data-do="settings" { (icon("model")) span.cut {(self.model().unwrap_or("选择模型"))} (icon("down")) }
+            @if self.managed() {
+                @let level = self.selected_effort().unwrap_or("默认");
+                button.chip.effort data-do="efforts" title=(format!("推理强度 · {level}")) aria-label=(format!("推理强度 · {level}")) {
+                    (icon("gauge")) span.caption {"推理"} span.cut {(level)} (icon("down"))
+                }
+            }
             .spacer {}
             @if self.library.project.is_some() && self.mode==flash::run::Mode::Propose {
                 button.bare.check.active[self.check.is_some()] data-do="check" aria-label="设置检查命令" title=(self.check.as_deref().unwrap_or("给下一轮设置检查命令")) {
@@ -480,7 +491,9 @@ impl Desktop {
                             }
                             @if self.managed() {
                                 button.option data-do="login" {(icon("model")) "切换 ChatGPT 模型" (icon("right"))}
-
+                                button.option data-do="efforts" {
+                                    (icon("gauge")) "推理强度" small.cut {(self.selected_effort().unwrap_or("模型默认"))} (icon("right"))
+                                }
                             } @else {
                                 p {"在默认浏览器中登录 OpenAI。Flash 不会读取你的密码。"}
                                 (login())
@@ -495,6 +508,11 @@ impl Desktop {
                             h2 #dialog-title {"在浏览器中继续"}
                             p {"完成 ChatGPT 登录后，回到这里选择模型。"}
                             button.secondary data-do="stop" {"取消登录"}
+                        }
+                        Sheet::LoadingEfforts => {
+                            h2 #dialog-title {"推理强度"}
+                            .pending { .spinner {} "正在获取当前模型的可用等级" }
+                            .actions { button.secondary data-do="stop" {"取消"} }
                         }
                         Sheet::Models => {(self.model_list())}
                         Sheet::Effort(index) => {(self.effort_picker(&self.catalog[*index]))}

@@ -391,3 +391,11 @@ body:has(#inspector:not(:empty)) #receipt { width: calc(100% - 40px); }
 .bars { flex: none; width: 19px; height: 16px; fill: currentColor; }
 .levels [aria-pressed="true"] .bars { color: inherit; }
 .effort-note { display: block; margin: 14px 0 -2px; }
+
+#tools .effort { max-width: 35%; white-space: nowrap; }
+#tools .effort .caption { color: var(--soft); }
+#tools .effort .cut { color: var(--ink); }
+@media (max-width: 1080px) {
+  body:has(#inspector:not(:empty)) #tools .effort .caption { display: none; }
+  body:has(#inspector:not(:empty)) #tools .chip { padding-inline: 5px; }
+}

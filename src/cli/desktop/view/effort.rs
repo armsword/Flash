@@ -67,7 +67,10 @@ impl Desktop {
                     }
                 }
             }
-            small.effort-note {"从下一条消息生效。更高强度通常需要更多时间。"}
+            small.effort-note {
+                @if model.efforts.is_empty() { "此模型只提供默认推理强度。" }
+                @else { "从下一条消息生效。更高强度通常需要更多时间。" }
+            }
         }
     }
 }
