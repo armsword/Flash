@@ -1859,3 +1859,6 @@ fn no_command_with_pipes_prints_help_without_starting_a_session() {
     assert!(help.contains("Usage: flash") && help.contains("setup"));
     assert!(!help.contains('\u{1b}') && !home.exists());
 }
+
+#[path = "cli/terminal.rs"]
+mod terminal;

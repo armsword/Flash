@@ -1,0 +1,199 @@
+//! Exercise the same executable and terminal protocol as an interactive user.
+use super::{Fixture, response, serve};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde_json::json;
+use std::{
+    fs,
+    io::{Read, Write},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    time::{Duration, Instant},
+};
+
+struct Terminal {
+    child: Box<dyn Child + Send + Sync>,
+    _master: Box<dyn MasterPty + Send>,
+    input: Box<dyn Write + Send>,
+    output: Receiver<Vec<u8>>,
+    parser: vt100::Parser,
+    raw: Vec<u8>,
+}
+
+impl Terminal {
+    fn launch(fixture: &Fixture) -> Self {
+        let size = PtySize {
+            rows: 30,
+            cols: 96,
+            ..Default::default()
+        };
+        let pty = native_pty_system().openpty(size).unwrap();
+        let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_flash"));
+        cmd.cwd(fixture.root.path());
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("FLASH_")
+                || matches!(name.as_ref(), "OPENAI_API_KEY" | "DEEPSEEK_API_KEY")
+            {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.env("FLASH_HOME", fixture.home.path());
+        cmd.env("TERM", "xterm-256color");
+        let child = pty.slave.spawn_command(cmd).unwrap();
+        drop(pty.slave);
+        let input = pty.master.take_writer().unwrap();
+        let mut reader = pty.master.try_clone_reader().unwrap();
+        let (send, output) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0; 8192];
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 || send.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            _master: pty.master,
+            input,
+            output,
+            parser: vt100::Parser::new(size.rows, size.cols, 0),
+            raw: vec![],
+        }
+    }
+
+    fn send(&mut self, keys: &str) {
+        self.input.write_all(keys.as_bytes()).unwrap();
+        self.input.flush().unwrap();
+    }
+
+    fn paste(&mut self, text: &str) {
+        self.send(&format!("\x1b[200~{text}\x1b[201~"));
+    }
+
+    // Wait for a rendered frame, never a fixed sleep. None means wait for EOF.
+    fn expect(&mut self, label: Option<&str>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if label.is_some_and(|s| self.parser.screen().contents().contains(s)) {
+                return;
+            }
+            match self
+                .output
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                Ok(chunk) => {
+                    self.parser.process(&chunk);
+                    self.raw.extend_from_slice(&chunk);
+                }
+                Err(RecvTimeoutError::Disconnected) if label.is_none() => return,
+                Err(err) => panic!(
+                    "waiting for {label:?}: {err}\n{}",
+                    self.parser.screen().contents()
+                ),
+            }
+        }
+    }
+
+    fn see(&mut self, label: &str) {
+        self.expect(Some(label));
+        assert!(self.parser.screen().alternate_screen());
+        assert!(self.parser.screen().bracketed_paste());
+    }
+
+    fn quit(mut self) {
+        self.send("\x04");
+        self.expect(None);
+        assert!(self.child.wait().unwrap().success());
+        assert!(!self.parser.screen().alternate_screen());
+        assert!(!self.parser.screen().bracketed_paste());
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[test]
+fn first_launch_masks_paste_and_restores_the_terminal() {
+    let f = Fixture::new();
+    let mut t = Terminal::launch(&f);
+    t.see("选择模型服务");
+    t.send("1");
+    t.see("API Key");
+    t.paste("dummy-secret-key");
+    t.see("••••");
+    t.send("\x1b");
+    t.see("选择模型服务");
+    assert!(!String::from_utf8_lossy(&t.raw).contains("dummy-secret-key"));
+    t.send("\x1b");
+    t.see("/model");
+    t.quit();
+    assert!(!f.home.path().join("settings/model.json").exists());
+}
+
+#[test]
+fn bare_flash_remembers_the_model_and_can_review_apply_and_undo() {
+    let f = Fixture::new();
+    let note = f.root.path().join("note");
+    fs::write(&note, "before\n").unwrap();
+    let (url, server) = serve(vec![
+        response("收到问题", &[]),
+        response("", &[("read", "read", json!({"path":"note"}))]),
+        response(
+            "",
+            &[(
+                "edit",
+                "edit",
+                json!({"path":"note","old":"before","new":"after"}),
+            )],
+        ),
+        response("已提出修改", &[]),
+    ]);
+
+    let mut t = Terminal::launch(&f);
+    t.see("选择模型服务");
+    t.send("3");
+    t.see("配置 本地模型");
+    t.paste(&url);
+    t.send("\rtest-model\r\r");
+    t.see("编程");
+    t.paste("第一行\n第二行");
+    t.send("\r");
+    t.see("收到问题");
+    t.send("请修改\r");
+    t.see("待审阅");
+    let requests = server.join().unwrap();
+    let messages = &requests[1]["messages"];
+    assert_eq!(messages[1]["content"], "第一行\n第二行");
+    assert_eq!(messages[2]["content"], "收到问题");
+    assert_eq!(requests[1]["model"], "test-model");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "before\n");
+    t.quit();
+
+    let mut t = Terminal::launch(&f);
+    t.see("test-model");
+    t.send("\x12");
+    t.see("项目历史");
+    t.send("\r");
+    t.see("已打开本地记录");
+    t.send("\x07");
+    t.see("代码变更");
+    t.see("+after");
+    t.send("a");
+    t.see("仍然应用");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "before\n");
+    t.send("y");
+    t.see("已应用补丁");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "after\n");
+    t.send("/undo\r");
+    t.see("确认撤销");
+    t.send("y");
+    t.see("已撤销补丁");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "before\n");
+    t.quit();
+}
