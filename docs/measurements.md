@@ -27,7 +27,9 @@ cargo run --locked --example measure -- ./target/release/flash "$(command -v mak
 ```
 
 With a single offline demo run, replay at `cdd2c2e` took 17.687 ms median
-for `show --json` and 17.274 ms for `diff`. Both made zero model requests.
+for `show --json` and 17.274 ms for `diff`. After
+skipping Git startup for known checkouts, the same benchmark measured
+2.724 ms and 2.695 ms respectively. Both made zero model requests.
 
 ## A real local repair
 

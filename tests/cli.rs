@@ -549,3 +549,39 @@ fn loopback_stop_on_pass_verifies_whole_batches_without_a_final_model_call() {
         2
     );
 }
+
+#[test]
+fn offline_replay_needs_no_git_process_and_respects_nested_repositories() {
+    let fixture = Fixture::new();
+    fixture.run(&["demo"]);
+    let sub = fixture.root.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let out = fixture
+        .flash()
+        .current_dir(&sub)
+        .env("PATH", "")
+        .args(["show", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["run"]["status"],
+        "verified"
+    );
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .current_dir(&sub)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let out = fixture
+        .flash()
+        .current_dir(&sub)
+        .args(["runs", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"[]\n");
+}

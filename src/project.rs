@@ -29,8 +29,22 @@ fn random_id() -> Result<String> {
 
 impl Project {
     pub fn open(dir: &Path, home: &Path) -> Result<Self> {
-        let root = git_root(dir)?;
         ensure!(home.is_absolute(), "FLASH_HOME must be an absolute path");
+        // Git discovers new projects. For a known checkout we can replay the
+        // log with no subprocess. Never step across a nested Git boundary.
+        let current = dir.canonicalize()?;
+        let known = current
+            .ancestors()
+            .find(|p| p.join(".git").exists())
+            .filter(|p| {
+                home.join(digest(p.as_os_str().as_encoded_bytes()))
+                    .join("runs")
+                    .is_dir()
+            });
+        let root = match known {
+            Some(root) => root.to_owned(),
+            None => git_root(&current)?,
+        };
         ensure!(
             !home.starts_with(&root),
             "store Flash data outside the checkout"
