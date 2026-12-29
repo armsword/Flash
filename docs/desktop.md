@@ -1,6 +1,6 @@
 # Flash on macOS
 
-Flash 0.3.0 opens a native macOS window. The Rust app renders the interface
+Flash 0.3.1 opens a native macOS window. The Rust app renders the interface
 in the system WebKit view. The desktop and [terminal](terminal.md) use the
 same project driver, model settings, task logs and patch checks. The desktop
 does not need a local web server. The separate `flash web` command provides
