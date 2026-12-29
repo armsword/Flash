@@ -59,6 +59,35 @@ cargo build --release --locked
 cargo run --locked --example turn -- ./target/release/flash "$(command -v maka)"
 ```
 
+## Reading and changing a file
+
+Run the same [turn fixture](../examples/turn.rs) with `--edit`. It supplies
+three streaming responses per task. The first asks for `lib.rs`. The second
+requires the real source in the tool result and asks to change `42` to
+`43`. The third returns `OK`. Flash uses `read` and `edit`. Maka 0.3.0
+uses its Code Mode `Read` and `Edit` tools. The timer includes a separate
+`flash apply` process so both tools must deliver the same working file.
+The fixture checks the exact file contents and restores the input outside
+the timer. A failed check stops the benchmark.
+
+These are medians for Flash `f614010` and Maka 0.3.0 on the same Mac,
+with two warm-ups and eleven measured tasks each, alternating order.
+
+| Measurement | Flash | Maka |
+| --- | ---: | ---: |
+| Launch to first request, ms | 24.105 | 286.298 |
+| Launch to completed edit, ms | 50.946 | 360.062 |
+| Combined body bytes of the three task requests | 11,500 | 50,009 |
+
+Both programs actually read and edit the file. The decisions are scripted.
+This measures tool and process overhead on one small input. It excludes
+model inference, compilation, project tests and human review.
+
+```sh
+cargo build --release --locked
+cargo run --locked --example turn -- ./target/release/flash "$(command -v maka)" --edit
+```
+
 ## A real local repair
 
 Run at `41a5433` with an existing DeepSeek-R1 7B model, llama.cpp b13792,

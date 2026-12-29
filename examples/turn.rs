@@ -1,7 +1,8 @@
 //! Measure the cost of a complete headless turn without model computation.
-//! The two CLIs get separate, temporary state and the same loopback reply.
+//! The two CLIs get separate, temporary state and a scripted loopback service.
 use anyhow::{Context, Result, ensure};
 use axum::{Router, body::Bytes, extract::State, http::StatusCode, routing::post};
+use clap::Parser;
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -13,6 +14,8 @@ use std::{
 };
 
 const TASK: &str = "Reply with exactly OK. Use no tools.";
+const EDIT: &str = "Read lib.rs, change the function to return 43, and reply with exactly OK.";
+const SOURCE: &str = "pub fn value() -> i32 { 42 }\n";
 const MODEL: &str = "test-model";
 const REPLY: &str = concat!(
     "data: {\"id\":\"t\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"OK\"},\"finish_reason\":null}]}\n\n",
@@ -20,15 +23,80 @@ const REPLY: &str = concat!(
     "data: [DONE]\n\n",
 );
 
+#[derive(Parser)]
+struct Options {
+    flash: PathBuf,
+    maka: PathBuf,
+    /// Read and change a real file. Include Flash's separate apply command.
+    #[arg(long)]
+    edit: bool,
+}
+
+// Emit the same action through each CLI's advertised tool protocol.
+fn action(native: bool, operation: &str, args: Value, code: &str) -> String {
+    let (name, args) = if native {
+        (operation, args)
+    } else {
+        ("exec", json!({"code":code}))
+    };
+    let call = json!({
+        "index":0, "id":format!("call_{operation}"), "type":"function",
+        "function":{"name":name,"arguments":args.to_string()}
+    });
+    let frame = json!({
+        "id":"t", "object":"chat.completion.chunk", "created":1, "model":MODEL,
+        "choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[call]},"finish_reason":"tool_calls"}]
+    });
+    format!("data: {frame}\n\ndata: [DONE]\n\n")
+}
+
+fn edit_reply(input: &Value) -> Result<String, StatusCode> {
+    let results = input["messages"]
+        .as_array()
+        .ok_or(StatusCode::BAD_REQUEST)?
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .collect::<Vec<_>>();
+    let native = input["tools"]
+        .as_array()
+        .ok_or(StatusCode::BAD_REQUEST)?
+        .iter()
+        .any(|tool| tool["function"]["name"] == "read");
+    match results.as_slice() {
+        [] => Ok(action(
+            native,
+            "read",
+            json!({"path":"lib.rs"}),
+            r#"text((await tools.Read({path:"lib.rs"})).value.content)"#,
+        )),
+        [read] if read["content"].to_string().contains(SOURCE.trim()) => Ok(action(
+            native,
+            "edit",
+            json!({"path":"lib.rs","old":"42","new":"43"}),
+            r#"text(await tools.Edit({path:"lib.rs",old_string:"42",new_string:"43"}))"#,
+        )),
+        [_, _] => Ok(REPLY.into()),
+        _ => Err(StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
 async fn reply(
     State(tx): State<Sender<(Instant, usize)>>,
     body: Bytes,
-) -> Result<([(&'static str, &'static str); 1], &'static str), StatusCode> {
+) -> Result<([(&'static str, &'static str); 1], String), StatusCode> {
+    let arrival = Instant::now();
     let input: Value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
-    if input["messages"].to_string().contains(TASK) {
-        let _ = tx.send((Instant::now(), body.len()));
+    let messages = input["messages"].to_string();
+    let edit = messages.contains(EDIT);
+    if edit || messages.contains(TASK) {
+        let _ = tx.send((arrival, body.len()));
     }
-    Ok(([("content-type", "text/event-stream")], REPLY))
+    let response = if edit {
+        edit_reply(&input)?
+    } else {
+        REPLY.into()
+    };
+    Ok(([("content-type", "text/event-stream")], response))
 }
 
 struct Fixture {
@@ -68,7 +136,7 @@ impl Fixture {
                 .success(),
             "git init failed"
         );
-        fs::write(repo.join("lib.rs"), "pub fn value() -> i32 { 42 }\n")?;
+        fs::write(repo.join("lib.rs"), SOURCE)?;
         let config = json!({
             "chatDefaults":{"sandboxMode":"workspace-write"},
             "projectDirectoryRoots":[{"label":"Fixture","path":repo}],
@@ -94,7 +162,7 @@ impl Fixture {
         Ok(())
     }
 
-    fn turn(&self, maka: bool) -> Result<()> {
+    fn turn(&self, maka: bool, edit: bool) -> Result<()> {
         let mut cmd = if maka {
             let mut cmd = self.command(&self.maka);
             cmd.args(["run", "--root"])
@@ -105,13 +173,23 @@ impl Fixture {
         } else {
             let mut cmd = self.command(&self.flash);
             cmd.args(["run", "--model", MODEL, "--base-url", &self.url]);
+            if edit {
+                cmd.arg("--events");
+            }
             cmd
         };
-        let out = cmd.arg(TASK).output()?;
+        let out = cmd.arg(if edit { EDIT } else { TASK }).output()?;
         ensure!(
             out.status.success() && out.stdout == b"OK\n",
             "maka={maka}: {out:?}"
         );
+        if edit && !maka {
+            let start: Value =
+                serde_json::from_slice(out.stderr.split(|&b| b == b'\n').next().unwrap())?;
+            let id = start["id"].as_str().context("missing Flash run ID")?;
+            let out = self.command(&self.flash).args(["apply", id]).output()?;
+            ensure!(out.status.success(), "apply failed: {out:?}");
+        }
         Ok(())
     }
 }
@@ -128,9 +206,9 @@ impl Drop for Fixture {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let mut args = env::args_os().skip(1);
-    let flash = fs::canonicalize(args.next().context("pass Flash and Maka executables")?)?;
-    let maka = fs::canonicalize(args.next().context("pass a Maka executable")?)?;
+    let args = Options::parse();
+    let flash = fs::canonicalize(args.flash)?;
+    let maka = fs::canonicalize(args.maka)?;
     let tmp = tempfile::Builder::new()
         .prefix("turn-")
         .tempdir_in("/tmp")?;
@@ -154,12 +232,22 @@ async fn main() -> Result<()> {
             for offset in 0..2 {
                 let index = (round + offset) % 2;
                 let start = Instant::now();
-                fixture.turn(index == 1)?;
+                fixture.turn(index == 1, args.edit)?;
                 let total = start.elapsed().as_micros();
-                let (arrival, bytes) = rx.try_recv().context("missing fixture request")?;
+                let (arrival, mut bytes) = rx.try_recv().context("missing fixture request")?;
+                if args.edit {
+                    bytes += rx.try_recv().context("missing read result")?.1;
+                    bytes += rx.try_recv().context("missing edit result")?.1;
+                    let file = fixture.root.join("repo/lib.rs");
+                    ensure!(
+                        fs::read_to_string(&file)? == SOURCE.replace("42", "43"),
+                        "wrong checkout contents"
+                    );
+                    fs::write(file, SOURCE)?;
+                }
                 ensure!(
                     arrival >= start && rx.try_recv().is_err(),
-                    "expected one task request"
+                    "unexpected task request"
                 );
                 if round >= 2 {
                     samples[index][0].push((arrival - start).as_micros());
