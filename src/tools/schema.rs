@@ -44,7 +44,7 @@ pub fn definitions(policy: Policy) -> Vec<Value> {
         );
         add(
             "edit",
-            "After read, replace exactly one occurrence of old with new. Match whitespace and include context for uniqueness.",
+            "After read, replace exactly one occurrence of old with new. Match whitespace. Use empty old only for an empty file.",
             json!({"path":string,"old":string,"new":string}),
             &["path", "old", "new"],
         );

@@ -271,6 +271,9 @@ impl Session<'_> {
                 ensure!(self.seen.contains(&path), "read the file before editing");
                 let file = self.tree.get(&path).context("file not found")?;
                 let contents = text(self.store.get(&file.id)?)?;
+                if contents.is_empty() && old.is_empty() && !new.is_empty() {
+                    return self.change(path, Some(new), file.mode);
+                }
                 let explain = |reason: &str| {
                     format!(
                         "{reason}. Use the shortest unique span from the current version. \
@@ -471,6 +474,32 @@ mod tests {
         })?;
         assert_eq!(session.tree["x"].mode, 0o755);
         assert_eq!(session.tree["dir/a"].mode, 0o644);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_match_can_only_fill_a_previously_read_empty_file() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let base = Tree::from([("empty".into(), store.entry(b"", 0o600)?)]);
+        let mut session = Session {
+            store: &store,
+            scope: &Scope::default(),
+            base: &base,
+            tree: &mut base.clone(),
+            seen: &mut BTreeSet::new(),
+        };
+        let fill = || Tool::Edit {
+            path: "empty".into(),
+            old: String::new(),
+            new: "first line".into(),
+        };
+        assert!(session.execute(fill()).is_err());
+        assert_eq!(session.read("empty".into(), None, None)?, "");
+        session.execute(fill())?;
+        assert!(session.execute(fill()).is_err());
+        assert_eq!(session.tree["empty"].mode, 0o600);
+        assert_eq!(store.get(&session.tree["empty"].id)?, b"first line");
         Ok(())
     }
 
