@@ -248,9 +248,16 @@ struct Setup<'a> {
     error: String,
 }
 
+pub enum Choice {
+    Selected(Profile),
+    Later,
+    Cancelled,
+}
+
 enum Action {
     Wait,
     Back,
+    Cancel,
     Save(Profile),
     Discover(Profile),
 }
@@ -272,7 +279,7 @@ impl Setup<'_> {
         self.error.clear();
         let ctrl = key.modifiers.contains(M::CONTROL);
         if ctrl && matches!(key.code, K::Char('c' | 'd')) {
-            return Ok(Action::Back);
+            return Ok(Action::Cancel);
         }
         if let Some(models) = &mut self.models {
             match key.code {
@@ -375,7 +382,7 @@ pub async fn configure(
     current: Option<&Profile>,
     error: String,
     standalone: bool,
-) -> Result<Option<Profile>> {
+) -> Result<Choice> {
     let index = current
         .map(|c| provider(&c.config().base_url))
         .or_else(|| env::var("FLASH_BASE_URL").ok().as_deref().map(provider))
@@ -398,14 +405,15 @@ pub async fn configure(
         let action = state.input(screen.next().await?);
         match action {
             Ok(Action::Wait) => {}
-            Ok(Action::Back) => return Ok(None),
+            Ok(Action::Back) => return Ok(Choice::Later),
+            Ok(Action::Cancel) => return Ok(Choice::Cancelled),
             Ok(Action::Save(profile)) => {
                 // Storage applies to the whole configuration, including keyless local models.
                 if state.form.as_ref().is_some_and(|form| form.temporary) {
-                    return Ok(Some(profile));
+                    return Ok(Choice::Selected(profile));
                 }
                 match profile.save(home) {
-                    Ok(()) => return Ok(Some(profile)),
+                    Ok(()) => return Ok(Choice::Selected(profile)),
                     Err(error) => state.error = format!("{error:#}"),
                 }
             }
@@ -424,7 +432,10 @@ pub async fn configure(
                             break;
                         }
                         event = screen.next() => {
-                            if matches!(event?,Event::Key(KeyEvent {code:K::Esc|K::Char('c'),..})) { break; }
+                            if matches!(event?, Event::Key(KeyEvent { code: K::Esc, .. })
+                                | Event::Key(KeyEvent { code: K::Char('c'), modifiers: M::CONTROL, .. })) {
+                                break;
+                            }
                         }
                     }
                 }

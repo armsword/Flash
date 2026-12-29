@@ -113,6 +113,10 @@ impl Terminal {
 
     fn quit(mut self) {
         self.send("\x04");
+        self.expect_exit();
+    }
+
+    fn expect_exit(&mut self) {
         self.expect(None);
         assert!(self.child.wait().unwrap().success());
         assert!(!self.parser.screen().alternate_screen());
@@ -341,4 +345,19 @@ fn reopening_a_verification_keeps_the_conversation_but_not_check_permission() {
             .any(|t| t["function"]["name"] == "check")
     );
     assert!(!f.root.path().join("note").exists());
+}
+
+#[test]
+fn cancelling_initial_setup_exits_without_entering_an_unconfigured_chat() {
+    let f = Fixture::new();
+    let mut t = Terminal::launch(&f);
+    t.see("选择模型服务");
+    t.send("1");
+    t.see("API Key");
+    t.send("\x03");
+    t.expect_exit();
+    assert!(!f.home.path().join("settings/model.json").exists());
+    let mut t = Terminal::launch(&f);
+    t.see("选择模型服务");
+    t.quit();
 }

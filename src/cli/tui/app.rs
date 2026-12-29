@@ -332,7 +332,11 @@ impl App {
             Ok(Some(profile)) => self.profile = Some(profile),
             result => {
                 let error = result.err().map_or_else(String::new, |e| format!("{e:#}"));
-                self.profile = setup::configure(screen, &self.home, None, error, false).await?;
+                match setup::configure(screen, &self.home, None, error, false).await? {
+                    setup::Choice::Selected(profile) => self.profile = Some(profile),
+                    setup::Choice::Later => {}
+                    setup::Choice::Cancelled => return Ok(()),
+                }
             }
         }
         loop {
@@ -374,7 +378,7 @@ impl App {
     }
 
     async fn configure(&mut self, screen: &mut Screen) -> Result<()> {
-        if let Some(profile) = setup::configure(
+        if let setup::Choice::Selected(profile) = setup::configure(
             screen,
             &self.home,
             self.profile.as_ref(),

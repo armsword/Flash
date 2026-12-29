@@ -31,7 +31,7 @@ pub async fn setup(home: &Path) -> Result<u8> {
     };
     let configured = setup::configure(&mut screen, home, current.as_ref(), error, true).await?;
     drop(screen);
-    if let Some(profile) = configured {
+    if let setup::Choice::Selected(profile) = configured {
         println!("模型设置已保存 · {}", super::clean(&profile.config().model));
     }
     Ok(0)
