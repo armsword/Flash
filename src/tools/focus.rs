@@ -1,6 +1,6 @@
 //! A small, explicit source selection. Read it from a captured tree, never
 //! from a live path. An incomplete range must not look like a complete one.
-use super::text;
+use super::{Tool, text};
 use crate::workspace::{Store, Tree, allowed};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,22 @@ pub struct Focus {
     pub path: String,
     pub start: usize,
     pub end: usize,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineEdit {
+    pub line: usize,
+    pub action: LineAction,
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineAction {
+    Before,
+    After,
+    Replace,
 }
 
 impl FromStr for Focus {
@@ -55,11 +71,19 @@ impl Focus {
     }
 
     pub fn excerpt(&self, store: &Store, tree: &Tree) -> Result<String> {
+        Ok(self.selection(store, tree)?.0)
+    }
+
+    fn selection(&self, store: &Store, tree: &Tree) -> Result<(String, &'static str)> {
         self.validate()?;
         let entry = tree
             .get(&self.path)
             .context("focus file missing from snapshot")?;
         let contents = text(store.get(&entry.id)?)?;
+        let newline = match contents.split_once('\n') {
+            Some((first, _)) if first.ends_with('\r') => "\r\n",
+            _ => "\n",
+        };
         let mut lines = contents.split_inclusive('\n').skip(self.start - 1);
         let mut excerpt = String::new();
         for _ in self.start..=self.end {
@@ -69,7 +93,59 @@ impl Focus {
             ensure!(excerpt.len() + line.len() <= 8192, "focus exceeds 8 KiB");
             excerpt.push_str(line);
         }
-        Ok(excerpt)
+        Ok((excerpt, newline))
+    }
+
+    /// Lower a single-line suggestion to the ordinary exact edit. The
+    /// caller still checks uniqueness, write permissions and size limits.
+    pub fn line_edit(
+        &self,
+        store: &Store,
+        base: &Tree,
+        current: &Tree,
+        edit: LineEdit,
+    ) -> Result<Tool> {
+        ensure!(
+            base.get(&self.path) == current.get(&self.path),
+            "selected source has changed; read the file and use edit"
+        );
+        let (old, newline) = self.selection(store, base)?;
+        ensure!(
+            (self.start..=self.end).contains(&edit.line),
+            "line outside {self}"
+        );
+        let text = edit.text.trim_matches([' ', '\t']);
+        ensure!(
+            !text.is_empty() && !text.contains(['\r', '\n', '\0']),
+            "supply one nonempty line without a line ending"
+        );
+        let mut new = String::new();
+        for (index, original) in old.split_inclusive('\n').enumerate() {
+            if index + self.start != edit.line {
+                new.push_str(original);
+                continue;
+            }
+            let line = original
+                .strip_suffix("\r\n")
+                .or_else(|| original.strip_suffix('\n'))
+                .unwrap_or(original);
+            let ending = &original[line.len()..];
+            let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+            // A file without a final newline should keep that property.
+            let separator = if ending.is_empty() { newline } else { ending };
+            match edit.action {
+                LineAction::Before => new.push_str(&format!("{indent}{text}{separator}{original}")),
+                LineAction::After => {
+                    new.push_str(&format!("{line}{separator}{indent}{text}{ending}"))
+                }
+                LineAction::Replace => new.push_str(&format!("{indent}{text}{ending}")),
+            }
+        }
+        Ok(Tool::Edit {
+            path: self.path.clone(),
+            old,
+            new,
+        })
     }
 }
 
@@ -106,6 +182,45 @@ mod tests {
         ] {
             assert!(excerpt(bad).is_err(), "{bad}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn line_edits_reuse_the_entire_frozen_span_and_preserve_whitespace() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let tree = Tree::from([(
+            "file".into(),
+            store.entry(b"fn\r\n\tcall();\r\n  last", 0o644)?,
+        )]);
+        let focus: Focus = "file:2-3".parse()?;
+        let change = |current: &Tree, line, action, text: &str| -> Result<String> {
+            let edit = LineEdit {
+                line,
+                action,
+                text: text.into(),
+            };
+            let Tool::Edit { path, old, new } = focus.line_edit(&store, &tree, current, edit)?
+            else {
+                panic!("expected an exact text edit");
+            };
+            assert_eq!(path, "file");
+            assert_eq!(old, "\tcall();\r\n  last");
+            Ok(new)
+        };
+        use LineAction::*;
+        assert_eq!(
+            change(&tree, 2, Before, "  test();")?,
+            "\ttest();\r\n\tcall();\r\n  last"
+        );
+        assert_eq!(change(&tree, 2, Replace, "test();")?, "\ttest();\r\n  last");
+        assert_eq!(
+            change(&tree, 3, After, "tail")?,
+            "\tcall();\r\n  last\r\n  tail"
+        );
+        assert!(change(&tree, 1, Before, "wrong").is_err());
+        assert!(change(&tree, 2, After, "one\ntwo").is_err());
+        assert!(change(&Tree::new(), 2, Replace, "gone").is_err());
         Ok(())
     }
 }

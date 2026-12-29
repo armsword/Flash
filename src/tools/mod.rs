@@ -2,7 +2,7 @@
 //! driver so that it can commit intent before starting any subprocess.
 mod focus;
 mod schema;
-pub use focus::Focus;
+pub use focus::{Focus, LineAction, LineEdit};
 pub use schema::definitions;
 
 use crate::{
