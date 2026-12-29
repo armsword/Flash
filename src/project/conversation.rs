@@ -74,6 +74,19 @@ pub enum TurnCheck {
 }
 
 impl Project {
+    /// Rechecking a proposal from the terminal creates a new record. Keep
+    /// the visible dialogue as of this check, including read-only follow-ups.
+    pub fn verify_turn(
+        &self,
+        id: &str,
+        command: String,
+        history: Dialogue,
+    ) -> Result<(String, Log)> {
+        let mut spec = self.verification_spec(id, None, Some(command), false)?;
+        spec.dialogue = Some(history);
+        self.create(spec)
+    }
+
     /// Continue a pending proposal without capturing the user's concurrent edits.
     /// Keep a read-only follow-up separate from the publishable proposal.
     /// Every turn starts with fresh read permissions and no inherited command.

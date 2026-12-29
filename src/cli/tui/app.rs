@@ -438,6 +438,7 @@ impl App {
                                 project,
                                 id,
                                 command,
+                                history: self.history.clone(),
                             },
                             "",
                         )
@@ -673,11 +674,16 @@ impl App {
             self.rows.push(Message::User(question.into()));
             self.rows.push(Message::Answer(answer.into()));
         }
-        if spec.mode != Mode::Demo {
-            self.previous.push(spec.goal.clone());
-            self.rows.push(Message::User(spec.goal.clone()));
-        } else {
-            self.rows.push(Message::Note("离线演示 · 固定脚本".into()));
+        match spec.mode {
+            Mode::Demo => self.rows.push(Message::Note("离线演示 · 固定脚本".into())),
+            Mode::Verify if spec.dialogue.is_some() => {
+                self.rows
+                    .push(Message::Note(format!("复验补丁 · {}", spec.goal)));
+            }
+            _ => {
+                self.previous.push(spec.goal.clone());
+                self.rows.push(Message::User(spec.goal.clone()));
+            }
         }
         self.rows.extend(super::worker::replay(&items));
         self.finish(summary);

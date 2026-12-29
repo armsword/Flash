@@ -61,6 +61,17 @@ impl Terminal {
         }
     }
 
+    fn connect(fixture: &Fixture, url: &str) -> Self {
+        let mut t = Self::launch(fixture);
+        t.see("选择模型服务");
+        t.send("3");
+        t.see("配置 本地模型");
+        t.paste(url);
+        t.send("\rtest-model\r\r");
+        t.see("编程");
+        t
+    }
+
     fn send(&mut self, keys: &str) {
         self.input.write_all(keys.as_bytes()).unwrap();
         self.input.flush().unwrap();
@@ -155,13 +166,7 @@ fn bare_flash_remembers_the_model_and_can_review_apply_and_undo() {
         response("已提出修改", &[]),
     ]);
 
-    let mut t = Terminal::launch(&f);
-    t.see("选择模型服务");
-    t.send("3");
-    t.see("配置 本地模型");
-    t.paste(&url);
-    t.send("\rtest-model\r\r");
-    t.see("编程");
+    let mut t = Terminal::connect(&f, &url);
     t.paste("第一行\n第二行");
     t.send("\r");
     t.see("收到问题");
@@ -285,4 +290,55 @@ fn resume_an_interrupted_apply_or_undo_after_an_offline_restart() {
         assert_eq!(two.exists(), applying);
         assert_ne!(project.summary(id).unwrap().status, "publishing");
     }
+}
+
+#[test]
+fn reopening_a_verification_keeps_the_conversation_but_not_check_permission() {
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[("write", "create", json!({"path":"note","content":"hi"}))],
+        ),
+        response("已提议", &[]),
+        response("有两个字符", &[]),
+        response("答案还在", &[]),
+    ]);
+    let mut t = Terminal::connect(&f, &url);
+    t.send("新建文件\r");
+    t.see("待审阅");
+    t.send("\x1b[Z");
+    t.see("只读");
+    t.send("多少个字符\r");
+    t.see("有两个字符");
+    t.send("\x1b[Z/check test -f note\r");
+    t.see("允许执行");
+    t.send("y");
+    t.see("检查通过");
+    t.quit();
+
+    let mut t = Terminal::launch(&f);
+    t.see("编程");
+    t.send("/history\r");
+    t.see("项目历史");
+    t.send("\r");
+    t.see("复验补丁");
+    t.see("有两个字符");
+    t.send("还记得吗\r");
+    t.see("答案还在");
+    t.quit();
+    let requests = server.join().unwrap();
+    let last = requests.last().unwrap();
+    assert_eq!(last["messages"][1]["content"], "新建文件");
+    assert_eq!(last["messages"][2]["content"], "已提议");
+    assert_eq!(last["messages"][3]["content"], "多少个字符");
+    assert_eq!(last["messages"][4]["content"], "有两个字符");
+    assert!(
+        !last["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "check")
+    );
+    assert!(!f.root.path().join("note").exists());
 }

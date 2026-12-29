@@ -51,6 +51,7 @@ pub enum Job {
         project: Project,
         id: String,
         command: String,
+        history: Dialogue,
     },
     Resume {
         project: Project,
@@ -165,8 +166,9 @@ impl Job {
                 project,
                 id,
                 command,
+                history,
             } => {
-                let (next, log) = project.verification(&id, None, Some(command))?;
+                let (next, log) = project.verify_turn(&id, command, history)?;
                 drive(
                     &project,
                     next,
