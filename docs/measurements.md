@@ -176,3 +176,32 @@ already handles empty input and asked to remove the extra branch. The next
 request produced a passing edit. The independent cases passed and undo
 restored the source. The expression still had a redundant
 `.and_then(|c| Some(c))`. The test covered behavior only.
+
+## A checkout with 2,000 files
+
+The [checkout fixture](../examples/checkout.rs) creates 20 directories
+with 100 unique Rust files each. It measures the whole command, including
+Git discovery, capture, logging, writing a disposable copy, running `true`
+and cleanup. `--check-first` skips the model. Each pair starts with an
+empty Flash state directory and then reuses it. The OS file cache stays
+warm. The fixture alternates the binaries and requires identical tree IDs
+across all twelve invocations.
+
+Release builds with Rust 1.94.1 on the same Apple Silicon Mac gave these
+medians over three pairs per binary.
+
+| Flash | Empty state, ms | Reused state, ms |
+| --- | ---: | ---: |
+| `6b1f703` | 10,599 | 769 |
+| `61c7fde` | 541 | 416 |
+
+The second version batches directory synchronization and uses at most
+four filesystem workers. These numbers cover a synthetic checkout and
+an empty check. They compare two versions of Flash.
+
+```sh
+cargo build --release --locked
+cargo run --locked --example checkout -- ./target/release/flash
+```
+
+Pass a second release binary to compare revisions.
