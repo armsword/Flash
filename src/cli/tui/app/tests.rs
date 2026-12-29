@@ -89,7 +89,7 @@ fn history_restores_visible_pairs_but_does_not_arm_prior_checks() -> Result<()> 
         history,
         None,
         Mode::Propose,
-        Some("true".into()),
+        Some(flash::project::TurnCheck::Verify("true".into())),
     )?;
     log.append(Event::Assistant {
         reply: Response::new("latest answer".into(), vec![]),

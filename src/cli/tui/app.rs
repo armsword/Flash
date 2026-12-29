@@ -10,7 +10,7 @@ use crossterm::event::{Event, KeyCode as K, KeyModifiers as M};
 use flash::{
     model::Config,
     profile::Profile,
-    project::Project,
+    project::{Project, TurnCheck},
     review::Summary,
     run::{Dialogue, Direction, Mode, State},
 };
@@ -60,6 +60,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/history", "查找本地任务    Ctrl+R"),
     ("/new", "开始新对话，历史任务保留"),
     ("/mode", "切换编程和只读模式"),
+    ("/fix", "先复现，再修复到检查通过"),
     ("/check", "设置检查命令并验证补丁"),
     ("/verify", "重新验证补丁"),
     ("/details", "查看工具输出    Ctrl+O"),
@@ -254,7 +255,7 @@ impl App {
             K::Enter if busy => self.hint = "草稿已保留，任务结束后按 Enter 发送".into(),
             K::Enter => {
                 let input = if let Some(&(cmd, _)) = menu.get(self.choice % menu.len().max(1)) {
-                    if cmd == "/open" {
+                    if matches!(cmd, "/open" | "/fix") {
                         self.complete(cmd);
                         return Intent::Wait;
                     }
@@ -283,7 +284,9 @@ impl App {
     fn complete(&mut self, cmd: &str) {
         self.editor = Editor::new(&format!("{cmd} "));
         self.choice = 0;
-        self.hint = if cmd == "/open" {
+        self.hint = if cmd == "/fix" {
+            "描述要修复的问题 · 先检查当前版本"
+        } else if cmd == "/open" {
             "输入 Git 项目的路径"
         } else {
             "Enter 执行"
@@ -360,11 +363,15 @@ impl App {
     }
 
     async fn submit(&mut self, screen: &mut Screen, input: &str) -> Result<()> {
-        if let Some(command) = input.strip_prefix('/') {
+        let repair = input.strip_prefix("/fix ").map(str::trim);
+        if let Some(command) = input.strip_prefix('/')
+            && repair.is_none()
+        {
             let (name, args) = command
                 .split_once(char::is_whitespace)
                 .unwrap_or((command, ""));
             match name {
+                "fix" => self.complete("/fix"),
                 "new" | "clear" => self.reset(),
                 "mode" => self.toggle(),
                 "model" => self.configure(screen).await?,
@@ -464,6 +471,22 @@ impl App {
             self.hint = "消息尚未发送，按 Enter 继续".into();
             return Ok(());
         }
+        if let Some(goal) = repair {
+            ensure!(!goal.is_empty(), "请在 /fix 后填写需要修复的问题");
+            ensure!(
+                self.mode == Mode::Propose,
+                "请按 Shift+Tab 切换到编程模式再修复"
+            );
+            let root = &self.repo()?.root;
+            if self.check.is_none() {
+                let Some(command) = super::check::select(screen, root, None, "", false).await?
+                else {
+                    self.editor = Editor::new(input);
+                    return Ok(());
+                };
+                self.check = Some(command);
+            }
+        }
         let profile = self.profile.as_ref().unwrap();
         if let Some(origin) = &self.origin {
             ensure!(
@@ -473,7 +496,7 @@ impl App {
         }
         let client = profile.client()?;
         let history = self.history.clone();
-        let goal = input.to_owned();
+        let goal = repair.unwrap_or(input).to_owned();
         let job = if let Some(project) = self.project.clone() {
             Job::Task {
                 project,
@@ -487,7 +510,13 @@ impl App {
                     check: if self.mode == Mode::Ask {
                         None
                     } else {
-                        self.check.clone()
+                        self.check.clone().map(|cmd| {
+                            if repair.is_some() {
+                                TurnCheck::Repair(cmd)
+                            } else {
+                                TurnCheck::Verify(cmd)
+                            }
+                        })
                     },
                 },
             }
@@ -499,6 +528,12 @@ impl App {
             }
         };
         self.rows.push(Message::User(input.into()));
+        if repair.is_some() {
+            self.rows.push(Message::Note(format!(
+                "先复现，检查通过后停止 · {}",
+                self.check.as_deref().unwrap()
+            )));
+        }
         if self.previous.last().is_none_or(|v| v != input) {
             self.previous.push(input.into());
         }
@@ -720,6 +755,13 @@ impl App {
             && let Some(text) = &run.answer
         {
             self.history.remember(&run.goal, text);
+        } else if run.mode == Mode::Propose && run.passed == Some(true) && run.paused.is_none() {
+            let note = if run.initial_passed == Some(true) {
+                "初始检查已通过，未调用模型。"
+            } else {
+                "修复后的检查已通过。"
+            };
+            self.history.remember(&run.goal, note);
         }
         if matches!(run.mode, Mode::Propose | Mode::Verify) {
             self.draft = (run.tree != run.base).then(|| run.id.clone());
@@ -760,6 +802,9 @@ impl App {
             self.rows.push(Message::Note(
                 "离线演示完成 · Ctrl+G 查看修复 · 此补丁不会写入项目".into(),
             ));
+        } else if run.initial_passed == Some(true) {
+            self.rows
+                .push(Message::Note("初始检查已通过 · 未调用模型".into()));
         } else if run.mode == Mode::Propose {
             let effect = if run.tree == run.start {
                 "本轮没有文件改动"

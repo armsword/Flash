@@ -66,6 +66,13 @@ fn mention(goal: &str, store: &Store, tree: &Tree) -> Result<Option<Focus>> {
     Ok(None)
 }
 
+/// Check policies for an interactive turn. Repair stops as soon as an
+/// edited revision passes. The model cannot declare success itself.
+pub enum TurnCheck {
+    Verify(String),
+    Repair(String),
+}
+
 impl Project {
     /// Continue a pending proposal without capturing the user's concurrent edits.
     /// Keep a read-only follow-up separate from the publishable proposal.
@@ -77,12 +84,17 @@ impl Project {
         history: Dialogue,
         draft: Option<&str>,
         mode: Mode,
-        check: Option<String>,
+        check: Option<TurnCheck>,
     ) -> Result<(String, Log)> {
         ensure!(
             matches!(mode, Mode::Ask | Mode::Propose),
             "invalid turn mode"
         );
+        let (check, repair) = match check {
+            None => (None, false),
+            Some(TurnCheck::Verify(cmd)) => (Some(cmd), false),
+            Some(TurnCheck::Repair(cmd)) => (Some(cmd), true),
+        };
         let mut spec = Spec {
             goal,
             provider,
@@ -92,8 +104,8 @@ impl Project {
             check_secs: 120,
             max_requests: 30,
             context_bytes: 96 * 1024,
-            check_first: false,
-            stop_on_pass: false,
+            check_first: repair,
+            stop_on_pass: repair,
             scope: Default::default(),
             parent: None,
             focus: None,
@@ -169,6 +181,38 @@ mod tests {
             7
         );
         assert_eq!(mention("@\"two words\"", &store, &tree)?.unwrap().end, 10);
+        Ok(())
+    }
+
+    #[test]
+    fn repair_uses_the_driver_verdict_and_an_ordinary_turn_can_answer() -> Result<()> {
+        use crate::run::Action;
+        let dir = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(dir.path())
+                .status()?
+                .success()
+        );
+        let project = Project::open(dir.path(), home.path())?;
+        for (policy, repair) in [
+            (TurnCheck::Verify("true".into()), false),
+            (TurnCheck::Repair("true".into()), true),
+        ] {
+            let (_, log) = project.turn(
+                "help".into(),
+                fixture().provider,
+                Dialogue::default(),
+                None,
+                Mode::Propose,
+                Some(policy),
+            )?;
+            let state = State::from(log.records())?;
+            assert_eq!(state.spec.stop_on_pass, repair);
+            assert_eq!(matches!(state.next(), Action::Verify), repair);
+        }
         Ok(())
     }
 

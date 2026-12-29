@@ -5,6 +5,7 @@ use crate::{
     workspace::{FilePlan, Outcome, Store, Tree, changed, digest, git_root},
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use conversation::TurnCheck;
 use std::{
     fs::{self, DirBuilder, File},
     io::Read,

@@ -67,7 +67,7 @@ pub struct NewTurn {
     pub history: Dialogue,
     pub draft: Option<String>,
     pub mode: Mode,
-    pub check: Option<String>,
+    pub check: Option<flash::project::TurnCheck>,
 }
 
 struct Reporter(mpsc::UnboundedSender<Update>);

@@ -20,7 +20,9 @@ impl Editor {
         }
     }
     pub fn mention(&self) -> Option<&str> {
-        if self.pos != self.value.len() || self.value.starts_with('/') {
+        if self.pos != self.value.len()
+            || self.value.starts_with('/') && !self.value.starts_with("/fix ")
+        {
             return None;
         }
         let word = self.value[..self.pos].rsplit(char::is_whitespace).next()?;
