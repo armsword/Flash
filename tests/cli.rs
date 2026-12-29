@@ -449,6 +449,20 @@ fn loopback_structured_mode_honors_the_same_edit_and_check_contract() {
             .all(|r| r["tools"].is_null() && r["response_format"]["type"] == "json_schema")
     );
     assert!(requests[1]["messages"].to_string().contains("before"));
+    let review = f.json(&["show"]);
+    let steps = review["steps"].as_array().unwrap();
+    let mut sent = steps.iter().filter(|s| s["kind"] == "request");
+    assert_eq!(sent.clone().count(), requests.len());
+    for request in &requests {
+        let step = sent.next().unwrap();
+        let bytes = serde_json::to_vec(&request["messages"]).unwrap().len();
+        assert!(
+            step["detail"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{bytes} input bytes"))
+        );
+    }
     assert_eq!(fs::read(f.root.path().join("note")).unwrap(), b"before");
 }
 

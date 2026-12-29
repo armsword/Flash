@@ -24,6 +24,7 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         .find(|m| m["role"] == "user")
         .and_then(|m| m["content"].as_str())
         .unwrap_or_default();
+    let goal = crate::tools::clip(goal, 1024);
     let mut tools = definitions(policy);
     tools.sort_by_key(|entry| match entry["function"]["name"].as_str() {
         Some("read") => 0,
@@ -71,7 +72,7 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         }
         Some("read") => "Edit the file using an exact, unique span if the fix is clear.",
         Some("edit" | "create" | "delete") if last_result.starts_with("Updated ") => {
-            "Your edit was applied. If the task is complete return the answer now. Verification will run automatically."
+            "The proposal was updated. If the task is complete return the answer now."
         }
         _ => "Choose the next action or answer.",
     };

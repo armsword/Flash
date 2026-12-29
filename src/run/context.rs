@@ -24,9 +24,9 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     let state = State::from(records)?;
     let spec = state.spec;
     let mut system = SYSTEM.to_owned();
-    system.push_str(if spec.mode==Mode::Ask{
+    system.push_str(if spec.mode == Mode::Ask {
         "\nThis run is read-only. Answer with relevant paths and line numbers."
-    }else{
+    } else {
         "\nEdit only the proposal. Give a short final summary, risks and check results. Never claim the checkout changed."
     });
     if let Some(command) = &spec.check {
@@ -83,31 +83,43 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
             _ => {}
         }
     }
-    let omitted = total - groups.len();
-    if omitted > 0 || spec.parent.is_some() {
-        let names = changed(base, tree)
-            .into_iter()
-            .collect::<Vec<_>>()
-            .join(", ");
-        let evidence = state
-            .last_check
-            .map(|c| if c.passed() { "passed" } else { "failed" })
-            .unwrap_or("none");
-        let summary = format!(
-            "\n\n[Run state] {omitted} earlier exchanges omitted. Changed paths: {}. Current check: {evidence}. Plan: {}. Use diff or read to inspect the current proposal.",
-            clip(&names, 1024),
-            clip(state.plan.unwrap_or("none"), 1024)
-        );
-        messages[1]["content"] = json!(format!("{}{summary}", spec.goal));
-    }
+    // Structured endpoints translate tool history into JSON messages. Count
+    // the bytes actually sent after translation and evict whole groups if
+    // escaping or additional instructions put the wire representation over.
+    let mut omitted = total - groups.len();
+    let mut group_lengths = groups.iter().map(Vec::len).collect::<Vec<_>>();
     messages.extend(groups.into_iter().rev().flatten());
-    let input_bytes = serde_json::to_vec(&messages)?.len();
-    ensure!(input_bytes <= spec.context_bytes, "context budget exceeded");
-    Ok(Prompt {
-        messages,
-        input_bytes,
-        omitted,
-    })
+    loop {
+        if omitted > 0 || spec.parent.is_some() {
+            let names = changed(base, tree)
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let evidence = state
+                .last_check
+                .map(|c| if c.passed() { "passed" } else { "failed" })
+                .unwrap_or("none");
+            let summary = format!(
+                "\n\n[Run state] {omitted} earlier exchanges omitted. Changed paths: {}. Current check: {evidence}. Plan: {}. Use diff or read to inspect the current proposal.",
+                clip(&names, 1024),
+                clip(state.plan.unwrap_or("none"), 1024)
+            );
+            messages[1]["content"] = json!(format!("{}{summary}", spec.goal));
+        }
+        let input_bytes = spec.provider.input_bytes(&messages, spec.policy())?;
+        if input_bytes <= spec.context_bytes {
+            return Ok(Prompt {
+                messages,
+                input_bytes,
+                omitted,
+            });
+        }
+        let len = group_lengths
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("context budget exceeded by pinned instructions"))?;
+        messages.drain(2..(2 + len));
+        omitted += 1;
+    }
 }
 
 #[cfg(test)]
@@ -176,6 +188,22 @@ mod tests {
         for pair in p.messages[2..].chunks(2) {
             assert_eq!(pair[0]["tool_calls"][0]["id"], pair[1]["tool_call_id"]);
         }
+        // The structured adapter repeats a hint about the goal at the end.
+        // Control characters consume six bytes each after JSON escaping.
+        let Event::Started { spec } = &mut log[0].event else {
+            unreachable!()
+        };
+        spec.provider.structured = true;
+        spec.goal = "\u{1}".repeat(1024);
+        for item in &mut log[1..] {
+            if let Event::Result { output } = &mut item.event {
+                output.text = "文".repeat(3300);
+            }
+        }
+        let p = build_prompt(&store, &base, &base, &log)?;
+        assert!(p.input_bytes <= 32768);
+        assert_eq!(p.omitted, 99);
+        assert_eq!(p.messages.last().unwrap()["tool_call_id"], "call-99");
         log.pop();
         assert!(build_prompt(&store, &base, &base, &log).is_err());
         Ok(())

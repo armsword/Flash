@@ -84,6 +84,15 @@ pub struct Chat {
 }
 
 impl Config {
+    pub(crate) fn input_bytes(&self, messages: &[Value], policy: Policy) -> Result<usize> {
+        if self.structured {
+            let body = structured::request(&self.model, messages, policy)?;
+            Ok(serde_json::to_vec(&body["messages"])?.len())
+        } else {
+            Ok(serde_json::to_vec(messages)?.len())
+        }
+    }
+
     pub fn endpoint(&self) -> Result<Url> {
         ensure!(!self.model.trim().is_empty(), "model is required");
         let mut url = Url::parse(&self.base_url).context("invalid model base URL")?;
