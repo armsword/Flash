@@ -8,7 +8,7 @@ use flash::{
     model::Model,
     project::Project,
     review::Summary,
-    run::{Driver, Log, Mode, State},
+    run::{Direction, Driver, Log, Mode, State},
 };
 use std::{env, path::PathBuf};
 pub use terminal::clean;
@@ -54,6 +54,10 @@ enum Command {
     Show(Select),
     /// Print a Git patch without changing the checkout
     Diff(Select),
+    /// Accept a completed proposal if affected files are unchanged
+    Apply { id: String },
+    /// Reverse an applied proposal without touching unrelated files
+    Undo { id: String },
 }
 
 #[derive(Args)]
@@ -139,6 +143,26 @@ pub async fn run() -> Result<u8> {
             let (spec, model) = task.prepare(&project, Mode::Ask, None, 120)?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.json).await;
+        }
+        Command::Apply { ref id } | Command::Undo { ref id } => {
+            let id = project.resolve(Some(id))?;
+            let apply = matches!(cli.command, Command::Apply { .. });
+            let direction = if apply {
+                Direction::Apply
+            } else {
+                Direction::Undo
+            };
+            project.publish(&id, direction)?;
+            let summary = project.summary(&id)?;
+            if cli.json {
+                print_json(&summary)?;
+            } else {
+                let message = if apply { "Applied" } else { "Reversed" };
+                println!("{message} {id}. Git index unchanged.");
+                if apply {
+                    println!("Undo with flash undo {id}");
+                }
+            }
         }
         Command::Demo => {
             let (id, log) = project.create(demo::spec(&project.store)?)?;

@@ -187,3 +187,62 @@ fn loopback_coding_and_read_only_tasks() {
             .any(|r| r.to_string().contains("never exposed"))
     );
 }
+
+#[test]
+fn loopback_apply_and_undo_preserve_dirty_and_staged_work() {
+    use serde_json::json;
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    fs::write(root.join("tracked"), "index").unwrap();
+    assert!(
+        Command::new("git")
+            .args(["add", "tracked"])
+            .current_dir(root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(root.join("tracked"), "dirty").unwrap();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("read", "read", json!({"path":"tracked"})),
+                (
+                    "edit",
+                    "edit",
+                    json!({"path":"tracked","old":"dirty","new":"fixed"}),
+                ),
+                ("add", "create", json!({"path":"new","content":"extra"})),
+            ],
+        ),
+        response("ok", &[]),
+    ]);
+    let run = fixture.json(&["run", "fix", "--model", "fixture", "--base-url", &url]);
+    server.join().unwrap();
+    let id = run["id"].as_str().unwrap();
+    assert_eq!(run["status"], "unverified");
+    fs::write(root.join("local"), "other").unwrap();
+    fs::write(root.join("tracked"), "drift").unwrap();
+    let fail = fixture.flash().args(["apply", id]).output().unwrap();
+    assert!(!fail.status.success());
+    assert!(!root.join("new").exists());
+    fs::write(root.join("tracked"), "dirty").unwrap();
+    assert_eq!(fixture.json(&["apply", id])["status"], "applied");
+    assert_eq!(fs::read(root.join("tracked")).unwrap(), b"fixed");
+    assert_eq!(fs::read(root.join("new")).unwrap(), b"extra");
+    fixture.run(&["undo", id]);
+    assert_eq!(fs::read(root.join("tracked")).unwrap(), b"dirty");
+    assert_eq!(fs::read(root.join("local")).unwrap(), b"other");
+    assert!(!root.join("new").exists());
+    assert_eq!(
+        Command::new("git")
+            .args(["show", ":tracked"])
+            .current_dir(root)
+            .output()
+            .unwrap()
+            .stdout,
+        b"index"
+    );
+}
