@@ -3,8 +3,8 @@
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    fs::{File, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    fs::{File, OpenOptions, TryLockError},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -69,11 +69,20 @@ fn read_history<E: DeserializeOwned>(file: &File) -> Result<History<E>> {
         last: blake3::hash(b"flash log v1"),
         committed: 0,
     };
+    read_tail(file, &mut history)?;
+    Ok(history)
+}
+
+fn read_tail<E: DeserializeOwned>(file: &File, history: &mut History<E>) -> Result<()> {
     let mut reader = BufReader::new(file);
     let mut line = vec![];
     loop {
         line.clear();
-        let n = reader.read_until(b'\n', &mut line)?;
+        let n = reader
+            .by_ref()
+            .take((MAX_RECORD + 67) as u64)
+            .read_until(b'\n', &mut line)?;
+        ensure!(n <= MAX_RECORD + 66, "journal record exceeds 8 MiB");
         if n == 0 || line.last() != Some(&b'\n') {
             break;
         }
@@ -96,7 +105,49 @@ fn read_history<E: DeserializeOwned>(file: &File) -> Result<History<E>> {
         history.last = hash;
         history.committed += n as u64;
     }
-    Ok(history)
+    Ok(())
+}
+
+/// An incremental reader keeps a verified prefix. Each refresh starts
+/// immediately after its last complete record, including after a torn write.
+pub struct Reader<E> {
+    file: File,
+    history: History<E>,
+}
+
+impl<E: DeserializeOwned> Reader<E> {
+    pub fn open(path: &Path) -> Result<Self> {
+        let file = File::open(path)?;
+        let history = read_history(&file)?;
+        Ok(Self { file, history })
+    }
+
+    pub fn records(&self) -> &[Record<E>] {
+        &self.history.records
+    }
+
+    /// True means a writer may still append records. Probe before reading
+    /// the last bytes so a writer's final record cannot slip past the reader.
+    pub fn refresh(&mut self) -> Result<bool> {
+        let active = match self.file.try_lock_shared() {
+            Ok(()) => {
+                self.file.unlock()?;
+                false
+            }
+            Err(TryLockError::WouldBlock) => true,
+            Err(TryLockError::Error(err)) => return Err(err.into()),
+        };
+        let size = self.file.metadata()?.len();
+        ensure!(
+            size >= self.history.committed,
+            "journal lost committed records"
+        );
+        if size > self.history.committed {
+            self.file.seek(SeekFrom::Start(self.history.committed))?;
+            read_tail(&self.file, &mut self.history)?;
+        }
+        Ok(active)
+    }
 }
 
 impl<E: DeserializeOwned + Serialize> Journal<E> {
@@ -167,6 +218,39 @@ mod tests {
     use tempfile::tempdir;
 
     type Log = Journal<String>;
+
+    #[test]
+    fn follow_reads_each_complete_record_once_and_detects_writer_exit() -> Result<()> {
+        let tmp = tempdir()?;
+        let path = tmp.path().join("log");
+        let mut log = Log::open(&path, true)?;
+        log.append("first".into())?;
+        let mut reader = Reader::<String>::open(&path)?;
+        assert!(reader.refresh()?);
+        assert!(reader.refresh()?);
+        assert_eq!(reader.records().len(), 1);
+        log.append("second".into())?;
+        drop(log);
+        File::options()
+            .append(true)
+            .open(&path)?
+            .write_all(b"torn")?;
+        assert!(!reader.refresh()?);
+        assert_eq!(reader.records()[1].event, "second");
+        let mut log = Log::open(&path, false)?;
+        assert!(reader.refresh()?);
+        log.append("after recovery".into())?;
+        drop(log);
+        assert!(!reader.refresh()?);
+        assert_eq!(reader.records().len(), 3);
+        assert_eq!(reader.records()[2].event, "after recovery");
+        File::options()
+            .append(true)
+            .open(&path)?
+            .write_all(b"damage\n")?;
+        assert!(reader.refresh().is_err());
+        Ok(())
+    }
 
     #[test]
     fn closing_a_writer_releases_the_lock_even_with_a_duplicate_fd() -> Result<()> {
