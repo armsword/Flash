@@ -137,12 +137,20 @@ impl Profile {
                 base_url: codex::ENDPOINT.into(),
                 model,
                 request_timeout: crate::model::default_request_timeout(),
+                reasoning_effort: None,
                 max_output_tokens: None,
                 structured: false,
             },
             Auth::ChatGpt,
             None,
         )
+    }
+
+    /// Bind the override to the chosen model before it enters settings or a run.
+    pub fn chatgpt_choice(model: &codex::ModelOption, effort: Option<&str>) -> Result<Self> {
+        let mut profile = Self::chatgpt(model.id.clone())?;
+        profile.config.reasoning_effort = model.effort(effort)?;
+        Ok(profile)
     }
 
     pub fn config(&self) -> &Config {
@@ -272,6 +280,7 @@ mod tests {
             model: "local".into(),
             structured: false,
             request_timeout: 30,
+            reasoning_effort: None,
             max_output_tokens: None,
         }
     }
@@ -294,6 +303,41 @@ mod tests {
         Profile::new(config(), Auth::None, None)?.save(home)?;
         Profile::forget_chatgpt(home)?;
         assert_eq!(Profile::load(home)?.unwrap().config(), &config());
+        Ok(())
+    }
+
+    #[test]
+    fn chatgpt_effort_is_optional_scoped_and_persistent() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let model = codex::ModelOption {
+            id: "account-model".into(),
+            efforts: vec![codex::ReasoningEffort::try_from("max".to_owned()).unwrap()],
+            default_effort: None,
+        };
+        let path = home.join("settings/model.json");
+        Profile::chatgpt(model.id.clone())?.save(home)?;
+        let old = fs::read(&path)?;
+        assert!(!String::from_utf8_lossy(&old).contains("reasoning_effort"));
+        assert!(
+            Profile::load(home)?
+                .unwrap()
+                .config()
+                .reasoning_effort
+                .is_none()
+        );
+        assert!(Profile::chatgpt_choice(&model, Some("high")).is_err());
+        Profile::chatgpt_choice(&model, Some("max"))?.save(home)?;
+        let saved = Profile::load(home)?.unwrap();
+        assert_eq!(
+            saved.config().reasoning_effort.as_ref().unwrap().as_str(),
+            "max"
+        );
+        let mut api = config();
+        api.reasoning_effort = saved.config().reasoning_effort.clone();
+        assert!(api.endpoint().is_err());
+        Profile::chatgpt_choice(&model, None)?.save(home)?;
+        assert_eq!(fs::read(&path)?, old);
         Ok(())
     }
 

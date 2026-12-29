@@ -326,6 +326,37 @@ async fn uses_ephemeral_threads_and_only_streams_chat_text() -> Result<()> {
     assert_eq!(thread["params"]["approvalPolicy"], "never");
     assert_eq!(thread["params"]["sandbox"], "read-only");
     assert!(!requests.contains("outputSchema"));
+    assert!(!requests.contains("\"effort\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn effort_reaches_both_plain_and_structured_turns() -> Result<()> {
+    for (level, project) in [
+        ("high", false),
+        ("xhigh", true),
+        ("max", true),
+        ("ultra", false),
+    ] {
+        let reply = if project {
+            r#"{"decision":{"answer":"ok"}}"#
+        } else {
+            "ok"
+        };
+        let (dir, session) = turn_peer(reply, "completed")?;
+        let mut session =
+            session.with_effort(Some(ReasoningEffort::try_from(level.to_owned()).unwrap()));
+        if project {
+            session.complete(&[], policy(), &mut |_| {}).await?;
+        } else {
+            session.talk(&Default::default(), "hi", &mut |_| {}).await?;
+        }
+        let requests = fs::read_to_string(dir.path().join("openai/requests"))?;
+        let turn: Value =
+            serde_json::from_str(requests.lines().find(|s| s.contains("turn/start")).unwrap())?;
+        assert_eq!(turn["params"]["effort"], level);
+        assert_eq!(turn["params"].get("outputSchema").is_some(), project);
+    }
     Ok(())
 }
 
@@ -403,6 +434,7 @@ stream_max_retries = 0
         turn::turn(
             &mut rpc,
             "gpt-5.4-mini",
+            Some(&ReasoningEffort::try_from("high".to_owned()).unwrap()),
             &[json!({"role":"user","content":"hello"})],
             Some(policy()),
             &mut |_| {},
@@ -420,6 +452,7 @@ stream_max_retries = 0
     eprintln!("Local transport saw these built-in tools: {tools:?}");
     assert!(tools.iter().all(|name| *name == "request_user_input"));
     assert_eq!(body["text"]["format"]["type"], "json_schema");
+    assert_eq!(body["reasoning"]["effort"], "high");
     assert_eq!(result?.text, "local answer");
     Ok(())
 }

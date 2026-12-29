@@ -483,6 +483,7 @@ pub(super) fn fixture() -> Spec {
         mode: Mode::Propose,
         provider: Config {
             structured: false,
+            reasoning_effort: None,
             max_output_tokens: None,
             request_timeout: crate::model::default_request_timeout(),
             model: "unit".into(),

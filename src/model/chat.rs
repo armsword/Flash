@@ -27,7 +27,9 @@ impl Chat {
         );
         let account = codex::Codex::new(home)?;
         Ok(Self(Transport::Managed(
-            account.select(&config.model, config.request_timeout)?,
+            account
+                .select(&config.model, config.request_timeout)?
+                .with_effort(config.reasoning_effort.clone()),
         )))
     }
 

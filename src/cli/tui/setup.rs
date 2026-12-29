@@ -105,6 +105,7 @@ impl Form {
             },
             structured: self.structured,
             request_timeout: flash::model::default_request_timeout(),
+            reasoning_effort: None,
             max_output_tokens: env::var("FLASH_MAX_OUTPUT_TOKENS")
                 .ok()
                 .and_then(|s| s.parse().ok()),

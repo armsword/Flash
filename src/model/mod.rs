@@ -22,6 +22,9 @@ pub struct Config {
     pub request_timeout: u64,
     pub base_url: String,
     pub model: String,
+    /// ChatGPT App Server override. Absent for legacy logs and API connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<codex::ReasoningEffort>,
 }
 
 pub const fn default_request_timeout() -> u64 {
@@ -125,6 +128,10 @@ impl Config {
         if self.base_url == codex::ENDPOINT {
             return Ok(Url::parse(codex::ENDPOINT)?);
         }
+        ensure!(
+            self.reasoning_effort.is_none(),
+            "ChatGPT 推理强度不能用于其他服务"
+        );
         let mut url = Url::parse(&self.base_url).context("invalid model base URL")?;
         ensure!(
             url.username().is_empty()

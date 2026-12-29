@@ -91,6 +91,7 @@ impl Task {
         };
         let provider = Config {
             structured: self.structured,
+            reasoning_effort: None,
             max_output_tokens: self.max_output_tokens,
             request_timeout: self.request_timeout,
             base_url: self.base_url.unwrap_or_else(|| default.into()),

@@ -81,6 +81,7 @@ fn history_restores_visible_pairs_but_does_not_arm_prior_checks() -> Result<()> 
         model: "sample".into(),
         structured: false,
         request_timeout: 20,
+        reasoning_effort: None,
         max_output_tokens: None,
     };
     let (id, mut log) = app.repo()?.turn(

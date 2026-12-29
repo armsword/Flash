@@ -30,6 +30,7 @@ impl Desktop {
             },
             structured: form.structured,
             request_timeout: model::default_request_timeout(),
+            reasoning_effort: None,
             max_output_tokens: None,
         };
         ensure!(config.base_url != codex::ENDPOINT, "请使用 ChatGPT 登录");

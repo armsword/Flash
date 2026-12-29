@@ -1,7 +1,7 @@
 //! A managed ChatGPT session supplies decisions. Flash owns the tools.
 //! Start a clean ephemeral thread per decision so the journal is sufficient
 //! to reconstruct the next request, even on a different process.
-use super::{Codex, Rpc, signed_in};
+use super::{Codex, ReasoningEffort, Rpc, signed_in};
 use crate::{
     model::{Model, Response, Usage, structured},
     run::Dialogue,
@@ -15,6 +15,7 @@ use tokio::time::timeout;
 pub struct Session {
     account: Codex,
     model: String,
+    effort: Option<ReasoningEffort>,
     limit: Duration,
 }
 
@@ -28,6 +29,7 @@ impl Codex {
         Ok(Session {
             account: self.clone(),
             model: model.into(),
+            effort: None,
             limit: Duration::from_secs(seconds),
         })
     }
@@ -69,6 +71,11 @@ const TASK: &str = "You supply one decision for Flash, a snapshot-based coding a
 const TALK: &str = "You are Flash. The input is the user's conversation as a JSON list of messages. Answer the last message in the user's language. No project is open. Do not use any tools. You cannot access files. Use concise Markdown.";
 
 impl Session {
+    pub(crate) fn with_effort(mut self, effort: Option<ReasoningEffort>) -> Self {
+        self.effort = effort;
+        self
+    }
+
     pub async fn models(&self) -> Result<Vec<String>> {
         self.account.models().await
     }
@@ -100,7 +107,15 @@ impl Session {
                 signed_in(&mut rpc).await?,
                 "ChatGPT 登录已失效。请在设置中重新登录"
             );
-            turn(&mut rpc, &self.model, messages, policy, delta).await
+            turn(
+                &mut rpc,
+                &self.model,
+                self.effort.as_ref(),
+                messages,
+                policy,
+                delta,
+            )
+            .await
         })
         .await
         .context("ChatGPT 响应超时，可稍后重试")?
@@ -121,6 +136,7 @@ impl Model for Session {
 pub(super) async fn turn(
     rpc: &mut Rpc,
     model: &str,
+    effort: Option<&ReasoningEffort>,
     messages: &[Value],
     policy: Option<Policy>,
     delta: &mut dyn FnMut(&str),
@@ -146,6 +162,9 @@ pub(super) async fn turn(
         "threadId":tid, "input":[{"type":"text","text":serde_json::to_string(messages)?}],
         "approvalPolicy":"never","sandboxPolicy":{"type":"readOnly","networkAccess":false}
     });
+    if let Some(effort) = effort {
+        request["effort"] = json!(effort);
+    }
     if let Some(policy) = policy {
         request["outputSchema"] = schema(policy);
     }

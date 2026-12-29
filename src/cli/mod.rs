@@ -375,6 +375,14 @@ pub async fn run() -> Result<u8> {
         } => {
             let id = project.resolve(Some(&id))?;
             let mut spec = project.fork_spec(&id, at, task::goal(goal)?)?;
+            // A new model or provider can advertise a different set of efforts.
+            if model.as_ref().is_some_and(|m| *m != spec.provider.model)
+                || base_url
+                    .as_ref()
+                    .is_some_and(|url| *url != spec.provider.base_url)
+            {
+                spec.provider.reasoning_effort = None;
+            }
             if let Some(model) = model {
                 spec.provider.model = model;
             }
