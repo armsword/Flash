@@ -585,3 +585,47 @@ fn offline_replay_needs_no_git_process_and_respects_nested_repositories() {
         .unwrap();
     assert_eq!(out.stdout, b"[]\n");
 }
+
+#[test]
+fn loopback_events_keep_private_fields_out_of_both_streams() {
+    use serde_json::json;
+    let fixture = Fixture::new();
+    let mut answer = response("inspected", &[]);
+    answer["choices"][0]["message"]["reasoning_content"] = json!("private-test-metadata");
+    let (url, server) = serve(vec![response("", &[("one", "list", json!({}))]), answer]);
+    let out = fixture.run(&[
+        "ask",
+        "inspect",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--events",
+        "--json",
+    ]);
+    server.join().unwrap();
+    let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(summary["status"], "answered");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stderr.contains("private-test-metadata"));
+    assert!(!summary.to_string().contains("private-test-metadata"));
+    let events: Vec<Value> = stderr
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events[0]["id"], summary["id"]);
+    assert!(
+        events
+            .iter()
+            .any(|e| e["type"] == "delta" && e["seq"].is_null() && e["text"] == "inspected")
+    );
+    let seqs = events
+        .iter()
+        .filter_map(|e| e["seq"].as_u64())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seqs,
+        (2..=summary["seq"].as_u64().unwrap()).collect::<Vec<_>>()
+    );
+    assert_eq!(events.last().unwrap()["type"], "end");
+}

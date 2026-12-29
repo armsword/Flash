@@ -4,6 +4,7 @@ use flash::{
     run::{Event, Item, Mode, Observer},
     tools::clip,
 };
+use serde_json::json;
 use std::{
     env,
     io::{self, IsTerminal},
@@ -38,12 +39,89 @@ pub fn header(s: &Summary) {
     }
 }
 
+#[derive(Clone, Copy, clap::Args)]
 pub struct Progress {
+    /// Write the final machine-readable result to stdout
+    #[arg(long, global = true)]
     pub json: bool,
+    /// Stream task events to stderr as JSON Lines
+    #[arg(long, global = true)]
+    events: bool,
+}
+
+impl Progress {
+    pub fn start(&self, s: &Summary) {
+        if self.events {
+            eprintln!(
+                "{}",
+                json!({"type":"run","id":s.id,"mode":s.mode,"through":s.seq,"tree":s.tree})
+            );
+        } else if !self.json {
+            header(s);
+        }
+    }
+
+    pub fn end(&self, s: &Summary) {
+        if self.events {
+            eprintln!(
+                "{}",
+                json!({"type":"end","id":s.id,"through":s.seq,"status":s.status,"tree":s.tree,"passed":s.passed})
+            );
+        } else if !self.json {
+            finish(s);
+        }
+        if !self.json
+            && let Some(answer) = &s.answer
+        {
+            println!("{}", clean(answer));
+        }
+    }
+}
+
+// Unlike transient deltas, every record has a durable sequence number.
+// Project each event explicitly so new provider metadata stays private.
+fn event(item: &Item) -> serde_json::Value {
+    let mut data = match &item.event {
+        Event::Request {
+            input_bytes,
+            omitted,
+        } => json!({"type":"request","input_bytes":input_bytes,"omitted":omitted}),
+        Event::Assistant { reply, elapsed_ms } => {
+            json!({"type":"assistant","elapsed_ms":elapsed_ms,"text":reply.text,"usage":reply.usage,
+            "calls":reply.calls.iter().map(|c|json!({"id":c.id,"name":c.name,"target":target(c)})).collect::<Vec<_>>() })
+        }
+        Event::RequestFailed { message, transient } => {
+            json!({"type":"request_failed","message":message,"transient":transient})
+        }
+        Event::Result { output } => {
+            json!({"type":"result","id":output.id,"ok":output.ok,"tree":output.tree,"text":output.text,
+            "check":output.check.as_ref().map(|c|json!({"code":c.code,"timed_out":c.timed_out,"elapsed_ms":c.elapsed_ms}))})
+        }
+        Event::CheckStarted { tree } => json!({"type":"check_started","tree":tree}),
+        Event::Paused { reason } => json!({"type":"paused","reason":reason}),
+        Event::Resumed { .. } => json!({"type":"resumed"}),
+        Event::Done => json!({"type":"done"}),
+        Event::Started { .. } | Event::Publishing { .. } | Event::Published { .. } => {
+            json!({"type":"state"})
+        }
+    };
+    data["seq"] = json!(item.seq);
+    data["at_ms"] = json!(item.at_ms);
+    data
 }
 
 impl Observer for Progress {
+    fn delta(&mut self, text: &str) {
+        if self.events && !text.is_empty() {
+            eprintln!("{}", json!({"type":"delta","text":text}));
+        }
+    }
+
     fn committed(&mut self, item: &Item) {
+        if self.events {
+            eprintln!("{}", event(item));
+            return;
+        }
         if self.json {
             return;
         }
@@ -103,9 +181,6 @@ pub fn finish(s: &Summary) {
         }
         "no_changes" => eprintln!("  The proposal contains no changes."),
         _ => {}
-    }
-    if let Some(answer) = &s.answer {
-        println!("{}", clean(answer));
     }
     if let Some(reason) = &s.paused {
         eprintln!("  {}", clean(reason));

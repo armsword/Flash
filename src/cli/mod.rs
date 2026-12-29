@@ -25,9 +25,8 @@ struct Cli {
     /// Select a Git checkout
     #[arg(short = 'C', global = true, default_value = ".")]
     directory: PathBuf,
-    /// Write machine-readable JSON to stdout
-    #[arg(long, global = true)]
-    json: bool,
+    #[command(flatten)]
+    output: terminal::Progress,
     #[command(subcommand)]
     command: Command,
 }
@@ -129,16 +128,13 @@ async fn execute(
     id: String,
     mut log: Log,
     mut model: impl Model,
-    json: bool,
+    mut output: terminal::Progress,
 ) -> Result<u8> {
-    let mut observer = terminal::Progress { json };
-    if !json {
-        terminal::header(&Summary::new(&id, log.records())?);
-    }
+    output.start(&Summary::new(&id, log.records())?);
     let mut driver = Driver {
         store: &project.store,
         log: &mut log,
-        observer: &mut observer,
+        observer: &mut output,
     };
     let mut interrupted = false;
     tokio::select! {
@@ -151,10 +147,9 @@ async fn execute(
         }
     }
     let summary = Summary::new(&id, log.records())?;
-    if json {
+    output.end(&summary);
+    if output.json {
         print_json(&summary)?;
-    } else {
-        terminal::finish(&summary);
     }
     Ok(if interrupted {
         130
@@ -178,12 +173,12 @@ pub async fn run() -> Result<u8> {
             let (spec, model) =
                 task.prepare(&project, Mode::Propose, check, check_timeout, stop_on_pass)?;
             let (id, log) = project.create(spec)?;
-            return execute(&project, id, log, model, cli.json).await;
+            return execute(&project, id, log, model, cli.output).await;
         }
         Command::Ask(task) => {
             let (spec, model) = task.prepare(&project, Mode::Ask, None, 120, false)?;
             let (id, log) = project.create(spec)?;
-            return execute(&project, id, log, model, cli.json).await;
+            return execute(&project, id, log, model, cli.output).await;
         }
         Command::Apply { ref id } | Command::Undo { ref id } => {
             let id = project.resolve(Some(id))?;
@@ -195,7 +190,7 @@ pub async fn run() -> Result<u8> {
             };
             project.publish(&id, direction)?;
             let summary = project.summary(&id)?;
-            if cli.json {
+            if cli.output.json {
                 print_json(&summary)?;
             } else {
                 let message = if apply { "Applied" } else { "Reversed" };
@@ -207,12 +202,12 @@ pub async fn run() -> Result<u8> {
         }
         Command::Demo => {
             let (id, log) = project.create(demo::spec(&project.store)?)?;
-            return execute(&project, id, log, demo::Demo, cli.json).await;
+            return execute(&project, id, log, demo::Demo, cli.output).await;
         }
         Command::Verify { id, at, check } => {
             let id = project.resolve(Some(&id))?;
             let (next, log) = project.verification(&id, at, check)?;
-            return execute(&project, next, log, task::VerifyOnly, cli.json).await;
+            return execute(&project, next, log, task::VerifyOnly, cli.output).await;
         }
         Command::Resume {
             id,
@@ -235,9 +230,9 @@ pub async fn run() -> Result<u8> {
             }
             .resume(extra_requests, retry_check)?;
             return match chat {
-                Some(model) => execute(&project, id, log, model, cli.json).await,
-                None if verify => execute(&project, id, log, task::VerifyOnly, cli.json).await,
-                None => execute(&project, id, log, demo::Demo, cli.json).await,
+                Some(model) => execute(&project, id, log, model, cli.output).await,
+                None if verify => execute(&project, id, log, task::VerifyOnly, cli.output).await,
+                None => execute(&project, id, log, demo::Demo, cli.output).await,
             };
         }
         Command::Fork { id, at, goal } => {
@@ -247,9 +242,9 @@ pub async fn run() -> Result<u8> {
             anyhow::ensure!(spec.mode != Mode::Demo, "demo proposals are self-contained");
             let model = task::client(&spec.provider)?;
             let (next, log) = project.fork(&id, Some(items.len()), task::goal(goal)?)?;
-            return execute(&project, next, log, model, cli.json).await;
+            return execute(&project, next, log, model, cli.output).await;
         }
-        Command::Web { port } => web::start(project, port, cli.json).await?,
+        Command::Web { port } => web::start(project, port, cli.output.json).await?,
         Command::Runs => {
             let mut runs = vec![];
             for id in project.ids()? {
@@ -258,7 +253,7 @@ pub async fn run() -> Result<u8> {
                     Err(err) => eprintln!("flash: cannot read {id}: {}", clean(&err.to_string())),
                 }
             }
-            if cli.json {
+            if cli.output.json {
                 print_json(&runs)?
             } else {
                 terminal::list(&runs);
@@ -267,7 +262,7 @@ pub async fn run() -> Result<u8> {
         Command::Show(select) => {
             let id = project.resolve(select.id.as_deref())?;
             let review = project.review(&id, select.at)?;
-            if cli.json {
+            if cli.output.json {
                 print_json(&review)?
             } else {
                 terminal::review(&review);
@@ -276,7 +271,7 @@ pub async fn run() -> Result<u8> {
         Command::Diff(select) => {
             let id = project.resolve(select.id.as_deref())?;
             let review = project.review(&id, select.at)?;
-            if cli.json {
+            if cli.output.json {
                 print_json(&review.files)?
             } else {
                 terminal::patch(&review.files);
