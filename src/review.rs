@@ -7,7 +7,7 @@ use crate::{
     run::{Direction, Event, Item, Mode, Parent, State},
     tools::Call,
 };
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -208,11 +208,28 @@ impl Project {
     }
 
     pub fn review(&self, id: &str, at: Option<usize>) -> Result<Review> {
+        self.compare(id, None, at)
+    }
+
+    /// The optional starting event affects the displayed patch only. Keep
+    /// the actual proposal base unchanged for review and publication.
+    pub fn compare(&self, id: &str, from: Option<usize>, at: Option<usize>) -> Result<Review> {
         let items = self.read(id, at)?;
         let run = Summary::new(id, &items)?;
+        let left = match from {
+            Some(seq) => {
+                ensure!(
+                    (1..=items.len()).contains(&seq),
+                    "start event must be in 1..={}",
+                    items.len()
+                );
+                State::from(&items[..seq])?.tree
+            }
+            None => &run.base,
+        };
         let files = diff::between(
             &self.store,
-            &self.store.load(&run.base)?,
+            &self.store.load(left)?,
             &self.store.load(&run.tree)?,
         )?;
         Ok(Review {

@@ -84,7 +84,13 @@ enum Command {
     /// Inspect a run and its tool output
     Show(Select),
     /// Print a Git patch without changing the checkout
-    Diff(Select),
+    Diff {
+        #[command(flatten)]
+        select: Select,
+        /// Compare against the revision after this event
+        #[arg(long)]
+        from: Option<usize>,
+    },
     /// Accept a completed proposal if affected files are unchanged
     Apply { id: String },
     /// Reverse an applied proposal without touching unrelated files
@@ -255,9 +261,9 @@ pub async fn run() -> Result<u8> {
                 terminal::review(&review);
             }
         }
-        Command::Diff(select) => {
+        Command::Diff { select, from } => {
             let id = project.resolve(select.id.as_deref())?;
-            let review = project.review(&id, select.at)?;
+            let review = project.compare(&id, from, select.at)?;
             if cli.output.json {
                 print_json(&review.files)?
             } else {

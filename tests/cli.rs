@@ -1042,3 +1042,52 @@ fn loopback_check_first_skips_green_work_and_shows_a_failure_before_the_first_ed
     assert!(first.contains("Check exit 7") && first.contains("missing fixture"));
     assert!(!f.root.path().join("fix").exists());
 }
+
+#[test]
+fn loopback_compare_isolates_edits_without_changing_the_proposal_base() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("a", "create", json!({"path":"note","content":"first\n"})),
+                (
+                    "b",
+                    "edit",
+                    json!({"path":"note","old":"first","new":"second"}),
+                ),
+                ("c", "create", json!({"path":"other","content":"last\n"})),
+            ],
+        ),
+        response("done", &[]),
+    ]);
+    let run = f.json(&["run", "write", "--model", "test", "--base-url", &url]);
+    server.join().unwrap();
+    let id = run["id"].as_str().unwrap();
+    let files = f.json(&["diff", id, "--from", "4", "--at", "5"]);
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    assert!(
+        files[0]["patch"]
+            .as_str()
+            .unwrap()
+            .contains("-first\n+second\n")
+    );
+    let tail = f.json(&["diff", id, "--from", "5"]);
+    assert_eq!(tail[0]["path"], "other");
+    assert_eq!(f.json(&["diff", id, "--from", "5", "--at", "5"]), json!([]));
+    for from in ["0", "6"] {
+        assert!(
+            !f.flash()
+                .args(["diff", id, "--from", from, "--at", "5"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert_eq!(f.json(&["show", id])["run"], run);
+    f.run(&["apply", id]);
+    assert_eq!(fs::read(f.root.path().join("note")).unwrap(), b"second\n");
+    assert_eq!(fs::read(f.root.path().join("other")).unwrap(), b"last\n");
+}

@@ -87,6 +87,7 @@ Pick only the operations you need.
 | Operation | Command |
 | --- | --- |
 | See a patch as it stood at step N | `flash diff ID --at N` |
+| Isolate the edits after step N through step M | `flash diff ID --from N --at M` |
 | Test that exact revision without a model | `flash verify ID --at N --check 'cargo test --locked'` |
 | Try another approach from that revision | `flash fork ID --at N 'Keep the API and simplify the fix'` |
 | Continue a paused run with five additional requests | `flash resume ID --extra-requests 5` |

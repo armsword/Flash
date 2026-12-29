@@ -75,6 +75,7 @@ flash ask --structured --base-url http://127.0.0.1:8080/v1 \
 | 查看调用记录和检查输出 | `flash show ID` |
 | 导出补丁 | `flash diff ID > proposal.patch` |
 | 查看第 N 步后的补丁 | `flash diff ID --at N` |
+| 只比较第 N 步到第 M 步之间的修改 | `flash diff ID --from N --at M` |
 | 在本机网页查看版本、检查和补丁 | `flash web` |
 | 独立检查历史版本 | `flash verify ID --at N --check 'cargo test --locked'` |
 | 从该版本另试一种修法 | `flash fork ID --at N '保留公开接口并简化实现'` |
