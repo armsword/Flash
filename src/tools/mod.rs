@@ -1,6 +1,8 @@
 //! Closed set of model capabilities. Check execution belongs to the run
 //! driver so that it can commit intent before starting any subprocess.
+mod focus;
 mod schema;
+pub use focus::Focus;
 pub use schema::definitions;
 
 use crate::{
