@@ -1,18 +1,70 @@
 # Flash
 
-A Rust coding agent that leaves your checkout alone until you accept a patch.
+[中文指南](README.zh-CN.md) · [Terminal](docs/terminal.md) · [Product decisions](docs/product.md) · [Design](docs/design.md) · [Measurements](docs/measurements.md)
 
-Flash starts with your working files, including edits you have not committed.
-It saves a revision for each change. A check belongs to the exact revision it
-tested. Keep coding while the agent works, inspect an earlier attempt, then
-apply or undo the change from the terminal.
+Flash is a terminal coding agent written in Rust. Type `flash`, ask about
+your code and give it a task. It edits a snapshot of your working files,
+including uncommitted changes. **You review and accept a patch before Flash
+writes it to your checkout.**
 
-[中文指南](README.zh-CN.md) · [Product decisions](docs/product.md) · [Design](docs/design.md) · [Measurements](docs/measurements.md)
+![Flash in a terminal with a project, model, suggested task and message editor](docs/images/flash.png)
+
+## Install and start
+
+Use Git and Rust 1.89 or later on macOS or Linux. From the Flash checkout, run
+
+```sh
+cargo install --locked --path .
+flash
+```
+
+1. Choose DeepSeek, OpenAI, a local model or a custom service in the
+   [first launch wizard](docs/images/setup.png). The interface is in Chinese.
+2. Enter the key if required. Enter a model ID, or press `Ctrl+L` to fetch
+   the list and paste a name to filter it. Use a Chat Completions endpoint.
+   For most custom services the base URL ends in `/v1`.
+3. Select **保存并开始** to save and start. Flash requests a completion when
+   you send your first message. Type `/` to browse commands.
+
+Start inside a Git checkout or use `flash -C /path/to/repo`. Outside Git,
+you can chat without file access. Use `/open /path/to/repo` to open a project.
+
+Flash stores a key you enter in the macOS Keychain or in a plain text file
+with mode `0600` on Linux. Select **仅本次使用** to keep the current settings
+on disk. The wizard can also use a provider environment variable. Use
+`/model` or run `flash setup` to change the interactive connection.
+
+## Try a task
+
+Try these two messages in this checkout.
+
+> Read @src/cli/tui/editor.rs and explain how the cursor moves over an emoji.
+>
+> Add a test that backspace deletes a whole family emoji and preserves the preceding Chinese text.
+
+Press `Ctrl+G` to review the diff. Use `Esc` to return and request another
+edit. Press `A` then `Y` to write the changes. Use `/undo` and confirm to
+reverse them. If a file to be changed has drifted, Flash stops before writing.
+
+| Task | Terminal controls |
+| --- | --- |
+| Switch between coding and read-only mode | `Shift+Tab` |
+| Reference a file | Type `@` and press `Tab` to complete, or use `@src/main.rs:1-8` |
+| Set a check | `/check cargo test --locked`, review and confirm with `Y`. Disable with `/check off` |
+| Repair a failing check | `/fix describe the defect` runs the check first and stops on a pass |
+| Inspect activity or recheck a patch | `Ctrl+O` to see tool results, `/verify` to run the check again |
+| Compose or look back | `Ctrl+J` for a new line, `Shift+↑↓` to scroll by line, `PgUp` and `PgDn` by page |
+| Interrupt and continue | `Esc` to interrupt, `Ctrl+R` for local history, `/resume` to continue |
+| Start over or exit | `/new` for a fresh conversation, `Ctrl+D` on empty input to quit |
+
+**A check runs with your OS permissions.** It can run model-generated code
+in a temporary copy. Approve checks only for projects and commands you trust.
+Flash labels a patch without a passing check as unverified.
 
 ## Try a repair without an API key
 
-Use Rust 1.89 or later and Git on macOS or Linux. Run these commands in this
-checkout. Cargo needs the locked dependencies on the first build.
+Press `Esc` on the first provider screen and type `/demo` in a Git project.
+You can also run the following commands in the Flash checkout.
 
 ```sh
 cargo run --locked -- demo
@@ -30,10 +82,10 @@ It works offline after the build. It cannot publish the sample into your project
 +    items.div_ceil(page_size)
 ```
 
-Install the command with `cargo install --locked --path .`. Run it in a Git
-checkout or supply `-C /path/to/repo`.
+## Use the CLI in scripts
 
-## Use a model
+`flash ask` and `flash run` take their model settings from flags and
+environment variables. They do not read the interactive key or start a wizard.
 
 Select a tool-capable Chat Completions model with `--model` or `FLASH_MODEL`.
 Set the key in your environment. For example, with `DEEPSEEK_API_KEY` set,

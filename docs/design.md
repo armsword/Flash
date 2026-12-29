@@ -94,10 +94,12 @@ If interrupted, reconcile files against both known versions. Stop on any
 third version. Undo uses the same checks with the direction reversed.
 Do not accept a second writer's changes as part of a proposal.
 
-## 4. Two views, one history
+## 4. Three views, one history
 
-The CLI owns tasks, forks, checks and publication. Provide human progress
-on stderr and a machine-readable mode. The local web view is read-only.
+The [interactive terminal](terminal.md) and the CLI call the same project
+and run APIs. Only the terminal keeps an editor, a bounded conversation
+and a pending proposal across turns. Explicit CLI commands provide human
+progress on stderr and a machine-readable mode. The local web view is read-only.
 Bind to loopback. Show the same status, timeline, patch and test evidence
 as the CLI. Treat everything in the log as text. Keep credentials, raw
 provider reasoning and browser actions out of the review API.

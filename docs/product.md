@@ -7,9 +7,10 @@ with a question, a patch and evidence. A chat transcript alone cannot answer
 
 ## The first five minutes
 
-1. Try a real failing check, repair and review without an account or API key.
-2. Ask a question in a Git checkout, or give a coding task and a check.
-   See progress immediately. Leave an unfinished local change in place.
+1. Type `flash` in a terminal and [choose a model](terminal.md). To try a
+   repair offline, skip setup and use `/demo` inside a Git checkout.
+2. Ask a question and follow up with a coding task in the same conversation.
+   Watch tool results arrive. Keep editing your checkout as the agent works.
 3. Review the proposed edits, check output and cost in model requests.
    Jump back to the failed attempt. Compare it with the successful one.
 4. Accept the proposal from the terminal. Keep unrelated changes and the

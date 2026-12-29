@@ -1,12 +1,54 @@
 # Flash
 
-[English](README.md) · [产品目标](docs/product.md) · [设计](docs/design.md) · [实测记录](docs/measurements.md)
+[English](README.md) · [交互设计](docs/terminal.md) · [产品目标](docs/product.md) · [运行时](docs/design.md) · [实测](docs/measurements.md)
 
-Flash 是一个用 Rust 编写的编程智能体运行时。你可以把未提交的工作交给它，然后继续写代码。Flash 在独立快照上修改文件。每次编辑都有版本，每次检查都指向受测版本。你可以先看补丁和检查结果，再决定是否应用。
+Flash 是一个用 Rust 编写的终端编程助手。输入 `flash`，直接和它对话。你可以问代码是怎么工作的，也可以让它修改文件、运行测试。**你确认后，Flash 才把补丁写入项目。**
 
-## 先看一次完整修复
+![Flash 的对话界面。顶部显示项目和模型，底部可以输入任务。](docs/images/flash.png)
 
-在当前 Git 仓库中运行以下命令。需要 Rust 1.89 及以上版本和 Git。首次构建需要下载锁定的依赖。
+## 安装与首启
+
+在 Flash 源码目录安装。需要 macOS 或 Linux、Git 和 Rust 1.89 及以上版本。
+
+```sh
+cargo install --locked --path .
+flash
+```
+
+1. 在[首启向导](docs/images/setup.png)里选择 DeepSeek、OpenAI、本地模型或自定义服务。
+2. 按提示输入 API Key 和模型 ID。可以按 `Ctrl+L` 获取模型列表，输入或粘贴名称筛选。也可以手填 ID。自定义服务需要兼容 Chat Completions。地址通常填到 `/v1`。
+3. 选择“保存并开始”。首次发送消息时才会请求模型生成回答。按 `/` 查看命令。输入 `/模型` 可以筛选相关命令。
+
+在 Git 项目内启动即可编程。也可以运行 `flash -C /path/to/repo`。在其他目录启动时，Flash 只进行自由对话。输入 `/open 项目路径` 可打开已有的 Git 项目。
+
+**密钥保存在本机。** macOS 默认使用钥匙串。Linux 将手动输入的密钥以明文保存在权限为 `0600` 的文件。选择“仅本次使用”可保留原设置。向导也可以使用服务对应的环境变量。输入 `/model` 重新配置，或在终端运行 `flash setup`。
+
+## 让它做一次改动
+
+在这个仓库里试试下面两条消息。第二条会接着第一条的回答继续工作。
+
+> 读一下 @src/cli/tui/editor.rs，解释光标如何跳过一个完整的 emoji。
+>
+> 帮我补一个测试，验证退格能一次删除整个家庭 emoji，并保留前面的汉字。
+
+用 `Ctrl+G` 看差异。按 `Esc` 可以退回对话继续改。按 `A` 再按 `Y` 才会写入文件。要撤销，输入 `/undo` 并确认。工作区中的同一文件如果发生冲突，Flash 会停止写入。
+
+| 想做的事 | 在对话中操作 |
+| --- | --- |
+| 只看代码 | `Shift+Tab` 切换只读和编程模式 |
+| 引用文件 | 输入 `@`，选择文件后按 `Tab`。可指定 `@src/main.rs:1-8` |
+| 设置检查 | `/check cargo test --locked`，核对命令后按 `Y`。用 `/check off` 关闭 |
+| 从失败的测试开始修复 | `/fix 描述问题`。先跑检查，已通过就停止。修改后再检查 |
+| 查看工具输出或复验 | `Ctrl+O` 查看执行记录。`/verify` 复验补丁 |
+| 换行或回看 | `Ctrl+J` 换行。`Shift+↑↓` 逐行滚动。`PgUp` 和 `PgDn` 翻页 |
+| 中断或继续 | `Esc` 中断生成。`Ctrl+R` 查找本地任务。`/resume` 继续未完成的任务 |
+| 新对话或退出 | `/new` 开始新对话。输入框为空时按 `Ctrl+D` 退出 |
+
+**检查命令拥有你的系统权限。** 它在临时副本里运行，可能执行模型生成的代码。只在信任项目和命令时批准。未指定检查命令时，Flash 会标出未验证的补丁。
+
+## 离线体验
+
+没有 API Key 时，可以在首启向导的选择页按 `Esc`，在 Git 项目里输入 `/demo`。它使用固定脚本修复分页错误，实际运行 Rust 测试。也可以在 Flash 源码目录中运行以下命令。
 
 ```sh
 cargo run --locked -- demo
@@ -29,9 +71,9 @@ cargo run --locked -- web
 
 演示用固定脚本提供决策。实际运行的工具、文件存储、检查和回放逻辑与模型任务相同。构建后可离线运行，无需 API 密钥。演示补丁不能应用到你的仓库。
 
-## 在项目中使用
+## 在脚本中使用
 
-用 `cargo install --locked --path .` 安装命令。在目标仓库中运行 `flash`，也可以用 `flash -C /path/to/repo` 指定仓库。
+`flash ask` 和 `flash run` 单独读取命令行参数和环境变量。它们不会调用交互向导或读取向导保存的密钥。
 
 设置支持 Chat Completions 和工具调用的模型。以下示例假设你已在环境中设置 `DEEPSEEK_API_KEY`。将模型 ID 换成你的服务支持的值。
 

@@ -20,6 +20,27 @@ and no browser, config editor or export command required.
    the last result and pick up a paused task. A provider failure must leave a
    usable input box and an obvious way to fix the settings.
 
+![The initial provider picker](images/setup.png)
+
+## Model and project settings
+
+The presets start with [deepseek-flash](https://api-docs.deepseek.com/)
+and [gpt-5.4-mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
+Each is editable. The local preset starts at `http://127.0.0.1:11434/v1`.
+Choose the native tool format for a model that supports tool calls or try
+JSON Schema for a compatible local server. A server must support the chosen
+format. Model discovery sends a GET to the service's models endpoint only
+on request. It sends no project data.
+
+Use `/model` to change the connection. Public settings live in
+`settings/model.json` in the Flash state directory. Flash looks up a
+provider key only at the provider's origin. It uses `FLASH_API_KEY` only
+when `FLASH_BASE_URL` identifies the same endpoint and no vendor key is
+available. A saved environment reference needs the same environment on
+restart. On macOS a manually saved key lives in Keychain. Linux stores
+it in the settings file with mode `0600`. The session-only choice skips
+the settings write, including for a local server with no key.
+
 ## Interaction and boundaries
 
 - A terminal on both input and output opens the interactive view. Explicit
@@ -41,7 +62,21 @@ and no browser, config editor or export command required.
   turn the saved proposal until accepted. After acceptance take a new
   snapshot of the checkout. Do not replay hidden provider state as chat.
 
+## What a restart restores
+
+A new process starts with an empty editor. In a checkout, `Ctrl+R` opens
+local tasks. Select one to read the saved steps and continue the conversation.
+A turn retains up to 16 complete recent question and answer pairs, bounded
+by 24 KiB before encoding. Tool results are kept in the local journal.
+Reopening a verification restores the conversation at that point. It never
+silently authorizes the previous check. A change of service starts a fresh
+conversation. Chat outside Git stays in memory and has no project tools.
+
 ## Acceptance
+
+Run `cargo test --locked --test cli terminal::` on a host with loopback and
+pseudo-terminals. The tests launch the compiled binary and decode the screen.
+The images in the guides render captured terminal cells at 96 × 30.
 
 Test the first launch and restart in an isolated home. Exercise Unicode,
 paste, scrolling, resize, cancellation and terminal restoration in a real
