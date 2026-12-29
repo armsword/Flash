@@ -521,6 +521,8 @@ impl Desktop {
         if catalog && stop.is_none() {
             self.sheet = None;
         } else if let Err(e) = result.and_then(|done| self.finish(done)) {
+            // Refresh choices next time if the account or its capabilities changed.
+            self.catalog.clear();
             if catalog {
                 self.sheet = Some(Sheet::Settings);
             }

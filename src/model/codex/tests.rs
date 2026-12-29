@@ -273,8 +273,8 @@ fn policy() -> Policy {
     }
 }
 
-fn turn_peer(text: &str, status: &str) -> Result<(TempDir, Session)> {
-    let (dir, account) = peer(&[
+fn turn_peer(text: &str, status: &str, effort: Option<&str>) -> Result<(TempDir, Session)> {
+    let mut frames = vec![
         ("account/read", account()),
         (
             "thread/start",
@@ -301,13 +301,25 @@ fn turn_peer(text: &str, status: &str) -> Result<(TempDir, Session)> {
             "",
             json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":status}}}),
         ),
-    ])?;
+    ];
+    if let Some(level) = effort {
+        frames.insert(
+            1,
+            (
+                "model/list",
+                json!({"data":[{
+                    "model":"test-model","supportedReasoningEfforts":[{"reasoningEffort":level}]
+                }]}),
+            ),
+        );
+    }
+    let (dir, account) = peer(&frames)?;
     Ok((dir, account.select("test-model", 10)?))
 }
 
 #[tokio::test]
 async fn uses_ephemeral_threads_and_only_streams_chat_text() -> Result<()> {
-    let (dir, session) = turn_peer("你好", "completed")?;
+    let (dir, session) = turn_peer("你好", "completed", None)?;
     let mut text = String::new();
     let response = session
         .talk(&Default::default(), "hi", &mut |s| text.push_str(s))
@@ -331,6 +343,22 @@ async fn uses_ephemeral_threads_and_only_streams_chat_text() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_retired_effort_stops_before_sending_any_messages() -> Result<()> {
+    let (dir, session) = turn_peer("unused", "completed", Some("medium"))?;
+    let session = session.with_effort(Some(ReasoningEffort::try_from("max".to_owned()).unwrap()));
+    let error = session
+        .talk(&Default::default(), "never send this", &mut |_| {})
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("不支持推理强度 max"));
+    let requests = fs::read_to_string(dir.path().join("openai/requests"))?;
+    assert!(requests.contains("model/list"));
+    assert!(!requests.contains("thread/start") && !requests.contains("never send this"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn effort_reaches_both_plain_and_structured_turns() -> Result<()> {
     for (level, project) in [
         ("high", false),
@@ -343,7 +371,7 @@ async fn effort_reaches_both_plain_and_structured_turns() -> Result<()> {
         } else {
             "ok"
         };
-        let (dir, session) = turn_peer(reply, "completed")?;
+        let (dir, session) = turn_peer(reply, "completed", Some(level))?;
         let mut session =
             session.with_effort(Some(ReasoningEffort::try_from(level.to_owned()).unwrap()));
         if project {
@@ -363,7 +391,7 @@ async fn effort_reaches_both_plain_and_structured_turns() -> Result<()> {
 #[tokio::test]
 async fn only_valid_complete_decisions_become_flash_tools() -> Result<()> {
     let read = r#"{"decision":{"read":{"path":"note","start":null,"lines":null}}}"#;
-    let (dir, mut session) = turn_peer(read, "completed")?;
+    let (dir, mut session) = turn_peer(read, "completed", None)?;
     let answer = session
         .complete(&[], policy(), &mut |_| panic!("raw decision leaked"))
         .await?;
@@ -379,7 +407,7 @@ async fn only_valid_complete_decisions_become_flash_tools() -> Result<()> {
         ("partial", "completed"),
         (r#"{"decision":{"delete":{"path":"note"}}}"#, "completed"),
     ] {
-        let (_dir, mut s) = turn_peer(raw, status)?;
+        let (_dir, mut s) = turn_peer(raw, status, None)?;
         assert!(s.complete(&[], policy(), &mut |_| {}).await.is_err());
     }
     Ok(())

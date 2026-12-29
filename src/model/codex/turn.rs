@@ -1,7 +1,7 @@
 //! A managed ChatGPT session supplies decisions. Flash owns the tools.
 //! Start a clean ephemeral thread per decision so the journal is sufficient
 //! to reconstruct the next request, even on a different process.
-use super::{Codex, ReasoningEffort, Rpc, signed_in};
+use super::{Codex, ReasoningEffort, Rpc, catalog, signed_in};
 use crate::{
     model::{Model, Response, Usage, structured},
     run::Dialogue,
@@ -107,6 +107,19 @@ impl Session {
                 signed_in(&mut rpc).await?,
                 "ChatGPT 登录已失效。请在设置中重新登录"
             );
+            // A fresh app-server may have a different catalog. Some clients
+            // silently use the default for unsupported effort overrides.
+            if let Some(level) = &self.effort {
+                let models = catalog::read(&mut rpc).await?;
+                ensure!(
+                    models
+                        .iter()
+                        .any(|m| m.id == self.model && m.efforts.contains(level)),
+                    "{} 当前不支持推理强度 {}，请重新选择模型或推理强度",
+                    self.model,
+                    level.as_str()
+                );
+            }
             turn(
                 &mut rpc,
                 &self.model,
