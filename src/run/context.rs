@@ -59,6 +59,9 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     } else {
         "\nEdit only the proposal. Give a short final summary, risks and check results. Never claim the checkout changed."
     });
+    if spec.dialogue.is_some() {
+        system.push_str("\nThis is a conversation. Answer questions directly, without editing. Only make changes when requested. Prior answers may describe older snapshots. Re-read files before relying on their contents. Use concise Markdown. The user can review with /diff and accept with /apply.");
+    }
     if !spec.scope.allow_write.is_empty() {
         system.push_str(&format!(
             "\nYou may change only these repository paths or their descendants: {}",
@@ -167,6 +170,11 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     let mut group_lengths = groups.iter().map(Vec::len).collect::<Vec<_>>();
     let note = guidance(records);
     let mut limit = RESULT_LIMIT;
+    let mut goal_index = 1;
+    if let Some(dialogue) = &spec.dialogue {
+        messages.splice(1..1, dialogue.messages());
+        goal_index = messages.len() - 1;
+    }
     messages.extend(groups.into_iter().rev().flatten());
     loop {
         if omitted > 0 || spec.parent.is_some() {
@@ -183,7 +191,7 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
                 clip(&names, 1024),
                 clip(state.plan.unwrap_or("none"), 1024)
             );
-            messages[1]["content"] = json!(format!("{goal}{summary}"));
+            messages[goal_index]["content"] = json!(format!("{goal}{summary}"));
         }
         let note_index = note.as_ref().map(|(after, msg)| {
             let index = messages.len() - group_lengths.iter().take(*after).sum::<usize>();
@@ -202,6 +210,12 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
         }
         if let Some(index) = note_index {
             messages.remove(index);
+        }
+        // Prefer current tool evidence to older conversation turns.
+        if goal_index > 1 {
+            messages.drain(1..3);
+            goal_index -= 2;
+            continue;
         }
         // An entire batch of reads can exceed even an empty history.
         // Retain every call and its result, reducing the result excerpts
@@ -225,6 +239,38 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
 mod tests {
     use super::*;
     use crate::{model::Response, run::fixture, tools::Call};
+
+    #[test]
+    fn chat_keeps_the_current_goal_after_pruning_escaped_history() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let tree = Tree::new();
+        let mut dialogue = crate::run::Dialogue::default();
+        dialogue.remember("early", &"\u{1}".repeat(8192));
+        dialogue.remember("我的问题", "the previous answer");
+        for structured in [false, true] {
+            let mut spec = fixture();
+            spec.provider.structured = structured;
+            spec.dialogue = Some(dialogue.clone());
+            let item = Item {
+                seq: 1,
+                at_ms: 0,
+                event: Event::Started {
+                    spec: Box::new(spec),
+                },
+            };
+            let p = build_prompt(&store, &tree, &tree, &[item])?;
+            assert!(p.input_bytes <= 32768);
+            assert_eq!(p.messages.len(), 4);
+            assert_eq!(p.messages[1], json!({"role":"user","content":"我的问题"}));
+            assert_eq!(
+                p.messages[2],
+                json!({"role":"assistant","content":"the previous answer"})
+            );
+            assert_eq!(p.messages[3]["content"], "Repair the example");
+        }
+        Ok(())
+    }
 
     #[test]
     fn oversized_latest_batch_retains_each_result_in_order() -> Result<()> {

@@ -99,6 +99,7 @@ impl Task {
             model: self.model,
         };
         let mut spec = Spec {
+            dialogue: None,
             mode,
             provider,
             goal: goal(self.goal)?,

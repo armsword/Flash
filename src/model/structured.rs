@@ -21,7 +21,9 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         .unwrap_or_default();
     let goal = messages
         .iter()
-        .find(|m| m["role"] == "user")
+        .take_while(|m| !m["tool_calls"].is_array())
+        .filter(|m| m["role"] == "user")
+        .last()
         .and_then(|m| m["content"].as_str())
         .unwrap_or_default();
     let goal = crate::tools::clip(goal, 1024);
@@ -230,13 +232,22 @@ mod tests {
             "local",
             &[
                 json!({"role":"system","content":"inspect"}),
+                json!({"role":"user","content":"old question"}),
+                json!({"role":"assistant","content":"earlier reply"}),
+                json!({"role":"user","content":"current question"}),
                 read.message(),
                 json!({"role":"tool","content":"file contents"}),
             ],
             policy,
         )?;
         assert!(next["tools"].is_null());
-        assert_eq!(next["messages"][2]["role"], "user");
+        assert_eq!(next["messages"][5]["role"], "user");
+        assert!(
+            next["messages"][5]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Original task: current question")
+        );
         assert_eq!(parse(r#"{"answer":"done"}"#)?.text, "done");
         Ok(())
     }

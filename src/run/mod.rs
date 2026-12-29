@@ -1,6 +1,7 @@
 //! The state machine is a projection of immutable records. The driver and
 //! read-only clients use the same rules for pending work and verification.
 mod context;
+mod dialogue;
 mod driver;
 use crate::{
     check::Check,
@@ -11,6 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub use context::{Prompt, build_prompt};
+pub use dialogue::Dialogue;
 pub use driver::{Driver, Observer};
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +41,8 @@ pub struct Parent {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Spec {
     pub goal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue: Option<Dialogue>,
     pub mode: Mode,
     pub provider: Config,
     pub base: String,
@@ -464,6 +468,7 @@ impl<'a> State<'a> {
 pub(super) fn fixture() -> Spec {
     Spec {
         goal: "Repair the example".into(),
+        dialogue: None,
         mode: Mode::Propose,
         provider: Config {
             structured: false,

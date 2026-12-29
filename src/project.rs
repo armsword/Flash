@@ -174,6 +174,7 @@ impl Project {
             spec.mode = Mode::Propose;
         }
         spec.goal = goal;
+        spec.dialogue = None;
         spec.focus = None;
         spec.check_first = false;
         spec.parent = Some(Parent {
@@ -233,6 +234,7 @@ impl Project {
         );
         let mut spec = state.spec.clone();
         spec.mode = Mode::Verify;
+        spec.dialogue = None;
         spec.focus = None;
         spec.stop_on_pass = false;
         spec.check_first = false;

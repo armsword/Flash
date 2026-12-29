@@ -30,6 +30,7 @@ pub fn spec(store: &Store) -> Result<Spec> {
     let tree = Tree::from([("src/lib.rs".into(), store.entry(SOURCE.as_bytes(), 0o644)?)]);
     let base = store.save(&tree)?;
     Ok(Spec {
+        dialogue: None,
         mode: Mode::Demo,
         goal: "Fix the missing last page when the item count is not a multiple of the page size."
             .into(),
