@@ -183,7 +183,10 @@ impl Session<'_> {
         for (i, line) in contents.split_inclusive('\n').enumerate().skip(start - 1) {
             if i + 1 - start >= lines || result.len() + line.len() > MAX_RESULT {
                 if result.is_empty() {
-                    result = clip(line, MAX_RESULT);
+                    // A line larger than one page is consumed once. Pointing
+                    // back to it would keep the agent on the same page.
+                    result = clip(line, MAX_RESULT - 128);
+                    continue;
                 }
                 write!(result, "\n… continue at line {}", i + 1)?;
                 break;
@@ -355,6 +358,28 @@ mod tests {
                 })
                 .is_err()
         );
+    }
+
+    #[test]
+    fn oversized_utf8_lines_do_not_point_back_to_themselves() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let long = "文".repeat(10_000);
+        let contents = format!("{long}\nnext\n{long}");
+        let base = Tree::from([("data".into(), store.entry(contents.as_bytes(), 0o644)?)]);
+        let mut session = Session {
+            store: &store,
+            scope: &Scope::default(),
+            base: &base,
+            tree: &mut base.clone(),
+            seen: &mut BTreeSet::new(),
+        };
+        let first = session.read("data".into(), Some(1), Some(1))?;
+        assert!(first.len() <= MAX_RESULT && first.contains("bytes omitted"));
+        assert!(first.ends_with("continue at line 2"));
+        let last = session.read("data".into(), Some(3), Some(1))?;
+        assert!(last.contains("bytes omitted") && !last.contains("continue at"));
+        Ok(())
     }
 
     #[test]
