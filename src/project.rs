@@ -1,4 +1,5 @@
 //! A private run catalog per canonical checkout. No runtime data in .git.
+mod conversation;
 use crate::{
     run::{Direction, Event, Item, Log, Mode, Parent, Spec, State},
     workspace::{FilePlan, Outcome, Store, Tree, changed, digest, git_root},
