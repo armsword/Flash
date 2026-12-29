@@ -42,8 +42,8 @@ Try these two messages in this checkout.
 >
 > Add a test that backspace deletes a whole family emoji and preserves the preceding Chinese text.
 
-Press `Ctrl+G` to review the diff. Use `Esc` to return and request another
-edit. Press `A` then `Y` to write the changes. Use `/undo` and confirm to
+Press `Ctrl+G` to [review the diff](docs/images/review.png). Use `Esc` to
+return and request another edit. Press `A` then `Y` to write the changes. Use `/undo` and confirm to
 reverse them. If a file to be changed has drifted, Flash stops before writing.
 
 | Task | Terminal controls |

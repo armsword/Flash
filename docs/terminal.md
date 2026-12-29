@@ -76,7 +76,8 @@ conversation. Chat outside Git stays in memory and has no project tools.
 
 Run `cargo test --locked --test cli terminal::` on a host with loopback and
 pseudo-terminals. The tests launch the compiled binary and decode the screen.
-The images in the guides render captured terminal cells at 96 × 30.
+The setup and chat previews use captured terminal cells at 96 × 30.
+The [review example](images/review.png) uses a 100 × 34 terminal.
 
 Test the first launch and restart in an isolated home. Exercise Unicode,
 paste, scrolling, resize, cancellation and terminal restoration in a real

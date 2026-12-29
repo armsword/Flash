@@ -1,6 +1,61 @@
 # Measurements
 
-## Runtime checks
+## Flash 0.2.0 in a terminal
+
+At `997e396` on Apple silicon, 59 library tests, 15 binary tests and 36
+integration tests passed on Rust 1.89.0 and 1.94.1. The 1.94.1 release
+build passed the same 110 tests. The eight pseudo-terminal tests ran five
+more times in release mode. They start the real binary, decode the terminal
+output, and check the resulting files. They cover first launch, secret
+masking, session-only settings, interrupted writes and restores, an
+unchecked edit and a failed check. HTTP fixtures use loopback.
+Both Linux musl targets below cross-compiled with their tests on Rust
+1.89.0. Execution of the 0.2.0 test suite was limited to macOS.
+
+```sh
+cargo test --locked --release
+cargo test --locked --release --test cli terminal::
+cargo test --locked --release --bin flash long_transcript -- --ignored --nocapture
+```
+
+Two opt-in checks also passed. A temporary macOS Keychain item survived a
+save and reload. The test removed the item and found no key in the settings
+file. The long transcript test averaged 0.063 ms per redraw over 16 edits
+to the input after rendering 80 question and answer pairs. This measures a
+warm 96 by 30 Ratatui test buffer. It excludes terminal I/O, model latency
+and the initial layout.
+
+### Installed binary with a local model
+
+The installed file matched the release binary byte for byte. A fresh
+interactive zsh launched `flash` and displayed the provider picker.
+Three complete renders matched the [setup preview](images/setup.png)
+at 96 by 30 cells in a true-color pseudo-terminal.
+
+For the Rust fixture in [the earlier local repair](#a-real-local-repair),
+we used the same 7B model, server build and sampling settings. We chose
+JSON Schema in the wizard, limited generation to 1,024 tokens and sent
+these two lines separately in the terminal.
+
+```text
+/check rustc --test src/lib.rs -o "$TMPDIR/test" && "$TMPDIR/test"
+/fix Fix @src/lib.rs so double returns twice its input. Change just the expression on line 2. Keep the test intact. Give a short answer after the edit.
+```
+
+The initial test exited with 101. The model changed one line from `n + 2`
+to `n * 2`. The same test then exited with 0. The run took 23.439 seconds,
+one model request, 922 input tokens and 43 output tokens. The checkout
+still contained `n + 2` at [review](images/review.png). After acceptance,
+a separate invocation of `rustc --test` passed. Undo restored the original
+source. We supplied the filename, line, intent and visible test. This is
+one guided example, with no hidden cases or general performance claim.
+
+With a reasoning budget of 256 the same model recalled a Chinese project
+name in a second chat turn. Other trials included repeated file reads and
+an answer without the requested edit. The local results do not measure
+cloud providers or establish a speed or quality ratio against other agents.
+
+## Earlier runtime checks
 
 The runtime and tests at `857a611` passed the following checks. All 48
 library tests and 27 CLI integration tests ran on each target. The CLI
