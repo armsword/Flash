@@ -8,6 +8,79 @@ fn part(app: &Desktop, key: &str) -> String {
     data["parts"][key].as_str().unwrap().to_owned()
 }
 
+fn account_model(id: &str, levels: &[&str]) -> ModelOption {
+    use flash::model::codex::ReasoningEffort;
+
+    let efforts: Vec<_> = levels
+        .iter()
+        .map(|level| ReasoningEffort::try_from((*level).to_owned()).unwrap())
+        .collect();
+    ModelOption {
+        id: id.to_owned(),
+        default_effort: efforts
+            .iter()
+            .find(|level| level.as_str() == "medium")
+            .cloned(),
+        efforts,
+    }
+}
+
+fn available_models() -> Vec<ModelOption> {
+    vec![
+        account_model(
+            "sample-model",
+            &["low", "medium", "high", "xhigh", "max", "ultra"],
+        ),
+        account_model("sample-mini", &["low", "medium", "high"]),
+    ]
+}
+
+#[test]
+fn effort_selection_is_bound_to_a_model_and_only_committed_after_confirmation() -> Result<()> {
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    app.finish(Completion::Catalog(Some(available_models())))?;
+    app.request(Request::Select("sample-model".into()))?;
+    let modal = part(&app, "modal");
+    assert!(modal.contains("极高") && modal.contains("Max") && modal.contains("Ultra"));
+    assert!(modal.contains("当前为中"));
+    assert!(Profile::load(home.path())?.is_none());
+    app.request(Request::BackToModels)?;
+    app.request(Request::Select("sample-mini".into()))?;
+    assert!(!part(&app, "modal").contains("Max"));
+    assert!(app.request(Request::ChooseEffort("max".into())).is_err());
+    assert!(Profile::load(home.path())?.is_none());
+    app.request(Request::BackToModels)?;
+    app.request(Request::Select("sample-model".into()))?;
+    app.request(Request::ChooseEffort("xhigh".into()))?;
+    let mut reopened = Desktop::new(home.path().into());
+    assert!(part(&reopened, "rail").contains("极高"));
+    assert!(
+        reopened
+            .request(Request::ChooseEffort("max".into()))
+            .is_err()
+    );
+    reopened.finish(Completion::Catalog(Some(available_models())))?;
+    reopened.request(Request::Select("sample-mini".into()))?;
+    reopened.request(Request::Dismiss)?;
+    assert_eq!(
+        reopened.profile.as_ref().unwrap().config().model,
+        "sample-model"
+    );
+    assert!(part(&reopened, "rail").contains("极高"));
+    reopened.finish(Completion::Catalog(Some(available_models())))?;
+    reopened.request(Request::Select("sample-model".into()))?;
+    reopened.request(Request::ChooseEffort(String::new()))?;
+    assert!(
+        Profile::load(home.path())?
+            .unwrap()
+            .config()
+            .reasoning_effort
+            .is_none()
+    );
+    Ok(())
+}
+
 #[test]
 fn choose_only_from_account_and_restore_selection() -> Result<()> {
     let home = tempdir()?;
@@ -17,7 +90,10 @@ fn choose_only_from_account_and_restore_selection() -> Result<()> {
     app.finish(Completion::Catalog(None))?;
     assert!(app.sheet.is_none());
     assert!(app.request(Request::Select("invented".into())).is_err());
-    app.finish(Completion::Catalog(Some(vec!["from-account".into()])))?;
+    app.finish(Completion::Catalog(Some(vec![account_model(
+        "from-account",
+        &[],
+    )])))?;
     assert!(app.request(Request::Select("invented".into())).is_err());
     app.request(Request::Select("from-account".into()))?;
     let mut reopened = Desktop::new(home.path().to_owned());
@@ -105,12 +181,11 @@ async fn desktop_previews() -> Result<()> {
     app.status = Some("等待登录".into());
     save("signing", &app)?;
     app.status = None;
-    app.finish(Completion::Catalog(Some(vec![
-        "sample-model".into(),
-        "sample-mini".into(),
-    ])))?;
+    app.finish(Completion::Catalog(Some(available_models())))?;
     save("catalog", &app)?;
     app.request(Request::Select("sample-model".into()))?;
+    save("effort", &app)?;
+    app.request(Request::ChooseEffort("xhigh".into()))?;
     save("empty", &app)?;
     app.messages.push(Message::User(
         "怎样用 Rust 定义一个矩形，并计算它的面积？".into(),

@@ -1,6 +1,7 @@
 mod api;
 mod changes;
 mod code;
+mod effort;
 use super::{Desktop, Message, Sheet, library::name};
 use flash::profile::Auth;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
@@ -53,6 +54,7 @@ fn icon(name: &str) -> Markup {
         "help" => {
             "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.24c-1.2 1-2 1.3-2 2.76m0 3h.01"
         }
+        "gauge" => "M3 18a10 10 0 1 1 18 0M12 15l5-6m-4 7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z",
         "sun" => {
             "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19m0-14-1.4 1.4M6.4 17.6 5 19"
         }
@@ -312,7 +314,7 @@ impl Desktop {
             button.account data-do="settings" title="模型与账号  ⌘," {
                 .avatar.live[self.profile.is_some()] {(icon("model"))}
                 .cut { b {(self.model().unwrap_or("连接模型"))}
-                    small { @if self.managed() {"OpenAI · ChatGPT"} @else if self.profile.is_some() {"模型设置"} @else {"尚未配置"} }
+                    small { @if self.managed() {"OpenAI · ChatGPT" @if let Some(level) = self.selected_effort() { " · " (level) } } @else if self.profile.is_some() {"模型设置"} @else {"尚未配置"} }
                 }
                 (icon("settings"))
             }
@@ -494,18 +496,8 @@ impl Desktop {
                             p {"完成 ChatGPT 登录后，回到这里选择模型。"}
                             button.secondary data-do="stop" {"取消登录"}
                         }
-                        Sheet::Models(list) => {
-                            h2 #dialog-title {"选择 ChatGPT 模型"}
-                            p {"来自你的 OpenAI 账号"}
-                            .options {
-                                @for name in list {
-                                    button.option data-do="select" data-value=(name) {
-                                        (icon("model")) span.cut {(name)}
-                                        (icon(if Some(name.as_str())==self.model() {"check"} else {"right"}))
-                                    }
-                                }
-                            }
-                        }
+                        Sheet::Models => {(self.model_list())}
+                        Sheet::Effort(index) => {(self.effort_picker(&self.catalog[*index]))}
                         Sheet::Logout => {
                             h2 #dialog-title {"退出 ChatGPT 登录？"}
                             p {"只退出 Flash 使用的账号。其他应用不受影响。"}

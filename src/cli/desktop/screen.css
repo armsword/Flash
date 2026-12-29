@@ -375,3 +375,19 @@ body:has(#inspector:not(:empty)) #receipt { width: calc(100% - 40px); }
 .snippet .string { color: var(--accent); }
 .snippet .number { color: var(--num); }
 .snippet .comment { color: var(--muted); font-style: italic; }
+
+/* The controls use the exact options returned for the selected model. */
+.sheet > button.previous { position: static; max-width: calc(100% - 36px); gap: 6px; margin: -8px 0 12px -5px; padding: 0 6px; font-size: 13px; }
+.previous .icon { width: 16px; }
+.choices { display: grid; gap: 3px; }
+.choices .option { min-width: 0; padding: 9px 12px; }
+.choices .option[aria-pressed="true"] { color: var(--accent); background: var(--wash); font-weight: 550; }
+.choices .option[aria-pressed="true"] .icon { color: var(--accent); }
+.choices .option small { font-weight: 400; white-space: nowrap; }
+.levels { max-height: min(55vh, 332px); }
+.levels .option { min-height: 40px; gap: 15px; }
+.levels .option:hover { background: var(--selected); }
+.levels .option:not([aria-pressed="true"]) .icon, .bars { color: var(--muted); }
+.bars { flex: none; width: 19px; height: 16px; fill: currentColor; }
+.levels [aria-pressed="true"] .bars { color: inherit; }
+.effort-note { display: block; margin: 14px 0 -2px; }

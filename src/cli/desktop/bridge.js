@@ -91,7 +91,10 @@
   }
 
   function focus() {
-    if ($("api")) {
+    const choices = $("modal").querySelector(".choices");
+    if (choices) {
+      (choices.querySelector('[aria-pressed="true"]') || choices.querySelector("button"))?.focus();
+    } else if ($("api")) {
       $("service").focus();
     } else if ($("command")) {
       $("command").focus();
@@ -259,6 +262,14 @@
 
   function key(e) {
     if (e.isComposing || composing || e.keyCode === 229) return;
+    if (e.target.closest(".choices") && ["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
+      const items = Array.from(e.target.closest(".choices").querySelectorAll("button"));
+      const i = items.indexOf(e.target);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1
+        : (i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+      return items[next]?.focus();
+    }
     if (e.target === $("prompt") && (pending || !$("picker").hidden)) {
       if (["ArrowDown", "ArrowUp", "Tab", "Enter", "Escape"].includes(e.key) && !e.shiftKey) {
         e.preventDefault();

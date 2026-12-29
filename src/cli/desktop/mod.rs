@@ -13,7 +13,7 @@ pub use window::{in_app_bundle, start};
 use super::tui::worker::{Job, Message, NewTurn, Outcome, Update};
 use anyhow::{Context, Result, ensure};
 use flash::{
-    model::codex::Codex,
+    model::codex::{Codex, ModelOption},
     profile::{Auth, Profile},
     run::{Dialogue, Mode},
 };
@@ -57,6 +57,8 @@ enum Request {
     Discover(api::ApiForm),
     Login,
     Select(String),
+    ChooseEffort(String),
+    BackToModels,
     Logout,
     ConfirmLogout,
     Dismiss,
@@ -81,7 +83,8 @@ enum Sheet {
     Search,
     Settings,
     Login,
-    Models(Vec<String>),
+    Models,
+    Effort(usize),
     Logout,
 }
 
@@ -103,6 +106,7 @@ struct Desktop {
     generation: u64,
     files: super::tui::files::Files,
     discovered: Vec<String>,
+    catalog: Vec<ModelOption>,
 }
 
 enum Work {
@@ -113,7 +117,7 @@ enum Work {
 }
 
 enum Completion {
-    Catalog(Option<Vec<String>>),
+    Catalog(Option<Vec<ModelOption>>),
     LoggedOut,
     Discovered(Vec<String>),
     Answer(Outcome, String),
@@ -143,7 +147,9 @@ impl Work {
                 }
             }
             Self::Login(account) => {
-                let list = account.login(super::providers::open_login, stop).await?;
+                let list = account
+                    .login_catalog(super::providers::open_login, stop)
+                    .await?;
                 Completion::Catalog(list)
             }
             Self::Logout(account) => {
@@ -179,6 +185,7 @@ impl Desktop {
             generation: 0,
             files: Default::default(),
             discovered: Vec::new(),
+            catalog: Vec::new(),
         }
     }
 
@@ -203,6 +210,9 @@ impl Desktop {
             .is_some_and(|old| old.config().endpoint().ok() != profile.config().endpoint().ok())
         {
             self.reset();
+        }
+        if profile.auth() != Auth::ChatGpt {
+            self.catalog.clear();
         }
         self.profile = Some(profile);
         self.sheet = None;
@@ -299,10 +309,30 @@ impl Desktop {
             }
             Request::Select(model) => {
                 ensure!(
-                    matches!(&self.sheet, Some(Sheet::Models(list)) if list.contains(&model)),
+                    matches!(self.sheet, Some(Sheet::Models)),
                     "请从列表中选择模型"
                 );
-                self.activate(Profile::chatgpt(model)?)?;
+                let index = self
+                    .catalog
+                    .iter()
+                    .position(|m| m.id == model)
+                    .context("请从列表中选择模型")?;
+                if self.catalog[index].efforts.is_empty() {
+                    self.activate(Profile::chatgpt(model)?)?;
+                } else {
+                    self.sheet = Some(Sheet::Effort(index));
+                }
+            }
+            Request::BackToModels if matches!(self.sheet, Some(Sheet::Effort(_))) => {
+                self.sheet = Some(Sheet::Models);
+            }
+            Request::ChooseEffort(value) => {
+                let Some(Sheet::Effort(index)) = self.sheet else {
+                    anyhow::bail!("请先选择模型");
+                };
+                let model = self.catalog.get(index).context("请重新选择模型")?;
+                let effort = (!value.is_empty()).then_some(value.as_str());
+                self.activate(Profile::chatgpt_choice(model, effort)?)?;
             }
             Request::Logout => self.sheet = Some(Sheet::Logout),
             Request::ConfirmLogout if matches!(self.sheet, Some(Sheet::Logout)) => {
@@ -355,10 +385,14 @@ impl Desktop {
 
     fn finish(&mut self, result: Completion) -> Result<()> {
         match result {
-            Completion::Catalog(Some(list)) => self.sheet = Some(Sheet::Models(list)),
+            Completion::Catalog(Some(list)) => {
+                self.catalog = list;
+                self.sheet = Some(Sheet::Models);
+            }
             Completion::Catalog(None) => self.sheet = None,
             Completion::Discovered(list) => self.discovered = list,
             Completion::LoggedOut => {
+                self.catalog.clear();
                 Profile::forget_chatgpt(&self.home)?;
                 if self
                     .profile

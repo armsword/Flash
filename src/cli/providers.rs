@@ -40,6 +40,30 @@ pub const PROVIDERS: [Provider; 4] = [
     },
 ];
 
+/// Only presentation is localized. Preserve every advertised wire identifier.
+pub fn effort_label(effort: &codex::ReasoningEffort) -> &str {
+    match effort.as_str() {
+        "none" => "关闭",
+        "minimal" => "最低",
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "极高",
+        "max" => "Max",
+        "ultra" => "Ultra",
+        other => other,
+    }
+}
+
+/// The first row always follows the service default, even when it changes.
+pub fn effort_index(model: &codex::ModelOption, current: Option<&Profile>) -> usize {
+    current
+        .filter(|p| p.auth() == Auth::ChatGpt && p.config().model == model.id)
+        .and_then(|p| p.config().reasoning_effort.as_ref())
+        .and_then(|choice| model.efforts.iter().position(|e| e == choice))
+        .map_or(0, |index| index + 1)
+}
+
 pub fn provider(url: &str) -> usize {
     match url.trim_end_matches('/') {
         DEEPSEEK => 0,
