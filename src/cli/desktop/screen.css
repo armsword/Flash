@@ -314,3 +314,11 @@ body:has(#inspector:not(:empty)) #receipt { width: calc(100% - 40px); }
 .receipt span { overflow-wrap: anywhere; }
 .receipt .secondary { gap: 5px; height: 33px; padding: 0 11px; font-size: 13px; color: var(--accent); }
 .receipt .icon { width: 15px; }
+
+#dock { position: relative; }
+#picker { position: absolute; bottom: 100%; z-index: 1; left: 0; width: min(480px,100%); max-height: min(33vh,295px); padding: 7px; background: var(--surface); border: 1px solid var(--edge); border-radius: 14px; overflow: auto; box-shadow: 0 5px 24px #1d3f321a; }
+#picker small { display: block; font-weight: 500; padding: 4px 11px 7px; }
+#picker button { width: 100%; padding: 7px 11px; text-align: left; font: 12px/1.5 var(--mono); }
+#picker [aria-selected="true"] { background: var(--wash); color: var(--accent); }
+#tools .chip { flex-shrink: 0; }
+#tools .chip[data-do="settings"] { flex-shrink: 1; min-width: 0; }

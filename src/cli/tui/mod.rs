@@ -1,7 +1,7 @@
 mod app;
 pub(super) mod check;
 mod editor;
-mod files;
+pub(super) mod files;
 mod history;
 mod markdown;
 mod review;

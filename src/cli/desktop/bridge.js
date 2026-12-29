@@ -10,6 +10,77 @@
   let generation;
   let connected;
   let composing = false;
+  let project = false;
+  let ticket = 0;
+  let pending = false;
+  let selected = 0;
+  let mention = null;
+
+  function clearFiles() {
+    ticket++;
+    pending = false;
+    mention = null;
+    $("picker").hidden = true;
+    $("picker").replaceChildren();
+  }
+
+  function lookup() {
+    clearFiles();
+    if (!project || composing || busy) return;
+    const field = $("prompt");
+    const prefix = field.value.slice(0, field.selectionStart);
+    const match = /(?:^|\s)@([^"\s@]*)$/u.exec(prefix);
+    if (!match) return;
+    const query = match[1];
+    mention = { from: prefix.length - query.length, to: prefix.length };
+    const request = ticket;
+    pending = true;
+    setTimeout(() => { if (request === ticket) post("files", { query, ticket }); }, 45);
+  }
+
+  function showFiles(data) {
+    if (ticket !== data.ticket || !mention) return;
+    pending = false;
+    const panel = $("picker");
+    panel.replaceChildren();
+    panel.hidden = !data.paths.length && !data.error;
+    if (panel.hidden) return;
+    selected = 0;
+    const title = document.createElement("small");
+    title.textContent = data.error || "项目文件    ↑↓ 选择    ↵ 插入";
+    panel.append(title);
+    for (const path of data.paths) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.dataset.do = "file";
+      item.dataset.value = path;
+      item.setAttribute("role", "option");
+      item.className = "cut";
+      item.textContent = path;
+      item.title = path;
+      panel.append(item);
+    }
+    cycleFiles(0);
+    panel.scrollTop = 0;
+  }
+
+  function cycleFiles(by) {
+    const entries = $("picker").querySelectorAll("button");
+    if (!entries.length) return;
+    selected = (selected + by + entries.length) % entries.length;
+    entries.forEach((e, i) => e.setAttribute("aria-selected", i === selected));
+    entries[selected].scrollIntoView({ block: "nearest" });
+  }
+
+  function insertFile(path) {
+    if (!mention || !path) return;
+    const edit = $("prompt");
+    const text = /\s/u.test(path) ? '"' + path + '"' : path;
+    edit.setRangeText(text + " ", mention.from, mention.to, "end");
+    clearFiles();
+    resize();
+    focus();
+  }
 
   function resize() {
     const edit = $("prompt");
@@ -34,6 +105,7 @@
   }
 
   function render(data) {
+    if ("ticket" in data) return showFiles(data);
     const stream = $("stream");
     const pinned = stream.scrollTop + stream.clientHeight >= stream.scrollHeight - 65;
     if ("delta" in data) {
@@ -41,6 +113,8 @@
     } else if (!data.parts) {
       $("status").textContent = data.status || "";
     } else {
+      clearFiles();
+      project = data.project;
       const fresh = generation !== data.generation;
       const changed = connected !== data.connected;
       const modal = data.parts.modal !== parts.get("modal");
@@ -115,6 +189,7 @@
   }
 
   function click(e) {
+    if (!e.target.closest("#picker, #prompt")) clearFiles();
     const button = e.target.closest("button[data-do]");
     if (!button) {
       if (e.target.classList.contains("scrim") && !busy) post("dismiss");
@@ -122,6 +197,16 @@
     }
     const { do: action, value } = button.dataset;
     switch (action) {
+      case "file": return insertFile(value);
+      case "attach": {
+        if (busy) return;
+        const edit = $("prompt");
+        const prefix = edit.value.slice(0, edit.selectionStart);
+        edit.setRangeText(prefix && !/\s$/u.test(prefix) ? " @" : "@", edit.selectionStart, edit.selectionEnd, "end");
+        resize();
+        focus();
+        return lookup();
+      }
       case "collapse": return document.body.classList.toggle("collapsed");
       case "focus": return focus();
       case "theme": {
@@ -154,6 +239,17 @@
 
   function key(e) {
     if (e.isComposing || composing || e.keyCode === 229) return;
+    if (e.target === $("prompt") && (pending || !$("picker").hidden)) {
+      if (["ArrowDown", "ArrowUp", "Tab", "Enter", "Escape"].includes(e.key) && !e.shiftKey) {
+        e.preventDefault();
+        if (e.key === "Escape") clearFiles();
+        else if (e.key === "ArrowDown") cycleFiles(1);
+        else if (e.key === "ArrowUp") cycleFiles(-1);
+        else insertFile($("picker").querySelector('[aria-selected="true"]')?.dataset.value);
+        return;
+      }
+      if (["ArrowRight","ArrowLeft","Home","End"].includes(e.key)) clearFiles();
+    }
     if (e.target.id === "command" && e.key === "Enter") {
       e.preventDefault();
       post("showCommand", e.target.value);
@@ -189,7 +285,10 @@
     document.addEventListener("click", click);
     document.addEventListener("keydown", key);
     document.addEventListener("compositionstart", () => { composing = true; });
-    document.addEventListener("compositionend", () => { composing = false; });
+    document.addEventListener("compositionend", e => {
+      composing = false;
+      if (e.target === $("prompt")) lookup();
+    });
     document.addEventListener("mousedown", e => {
       if (e.button === 0 && e.target.closest("[data-drag]") && !e.target.closest("button")) post("drag");
     });
@@ -224,7 +323,8 @@
         });
       }
     });
-    $("prompt").addEventListener("input", resize);
+    $("prompt").addEventListener("input", () => { resize(); lookup(); });
+    $("prompt").addEventListener("click", lookup);
     window.addEventListener("resize", resize);
     post("ready");
   }, { once:true });

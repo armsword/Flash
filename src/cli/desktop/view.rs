@@ -12,6 +12,7 @@ fn icon(name: &str) -> Markup {
             "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 3 3-3 3m6 0h4"
         }
         "play" => "M7 4l13 8-13 8V4Z",
+        "attach" => "M20 11 11 20a6 6 0 0 1-8-8l9-9a4 4 0 1 1 5.6 5.6l-9 9a2 2 0 1 1-2.8-2.8l8-8",
         "key" => "M13 13a6 6 0 1 0-2-2l-8 8v3h4v-3h3v-3h2Zm3-6h.1",
         "diff" => {
             "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 10h4m-2-2v4m-2 4h6"
@@ -106,6 +107,7 @@ pub(super) fn page() -> String {
                             }
                         }
                         #dock {
+                            #picker role="listbox" aria-label="引用文件" hidden {}
                             #editor {
                                 textarea #prompt rows="2" aria-label="对话" placeholder="想一起做点什么？" spellcheck="false" autocomplete="off" {}
                                 #tools {}
@@ -264,6 +266,7 @@ impl Desktop {
     fn tools(&self) -> Markup {
         html! {
             @if self.library.project.is_some() {
+                (control("attach","attach","引用项目文件  @"))
                 button.chip.mode data-do="mode" title="切换编程与只读模式" {
                     @if self.mode==flash::run::Mode::Ask { (icon("eye")) "只读" }
                     @else { (icon("code")) "编程" }

@@ -55,6 +55,10 @@ enum Request {
     ConfirmLogout,
     Dismiss,
     Send(String),
+    Files {
+        query: String,
+        ticket: u64,
+    },
     Stop,
     #[serde(skip)]
     Quit,
@@ -87,6 +91,7 @@ struct Desktop {
     error: Option<String>,
     status: Option<String>,
     generation: u64,
+    files: super::tui::files::Files,
     discovered: Vec<String>,
 }
 
@@ -170,6 +175,7 @@ impl Desktop {
             error,
             status: None,
             generation: 0,
+            files: Default::default(),
             discovered: Vec::new(),
         }
     }
@@ -201,6 +207,7 @@ impl Desktop {
 
     fn request(&mut self, action: Request) -> Result<Option<Work>> {
         self.discovered.clear();
+        self.files = Default::default();
         match action {
             Request::Ready => return Ok(None),
             Request::Dismiss if self.error.is_some() => {
@@ -419,6 +426,19 @@ async fn controller(
     while let Some(event) = events.recv().await {
         if matches!(event, Request::Quit) {
             break;
+        }
+        if let Request::Files { query, ticket } = event {
+            if let Some(project) = &app.library.project {
+                let draft = app.proposal.as_ref().and_then(review::Proposal::draft);
+                let message = match app.files.search(&query, project, draft.as_deref()) {
+                    Ok(()) => json!({"ticket":ticket,"paths":app.files.matches}),
+                    Err(_) => {
+                        json!({"ticket":ticket,"paths":[],"error":"无法获取文件列表，请检查 Git 项目"})
+                    }
+                };
+                send(message.to_string());
+            }
+            continue;
         }
         match app.request(event) {
             Ok(Some(job)) => {

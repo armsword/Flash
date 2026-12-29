@@ -22,6 +22,10 @@ impl Files {
             *self = Self::default();
             return Ok(());
         };
+        self.search(query, project, draft)
+    }
+
+    pub fn search(&mut self, query: &str, project: &Project, draft: Option<&str>) -> Result<()> {
         if self.dismissed.as_deref() == Some(query) {
             return Ok(());
         }
