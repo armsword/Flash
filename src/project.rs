@@ -173,6 +173,7 @@ impl Project {
         spec.parent = Some(Parent {
             id: id.into(),
             seq: items.len(),
+            recaptured: false,
         });
         Ok(spec)
     }
@@ -185,6 +186,35 @@ impl Project {
         at: Option<usize>,
         command: Option<String>,
     ) -> Result<(String, Log)> {
+        self.create(self.verification_spec(id, at, command, false)?)
+    }
+
+    /// Test a saved patch together with later work on unrelated paths.
+    /// The new baseline keeps that work out of the patch and its inverse.
+    pub fn verification_on_current(
+        &self,
+        id: &str,
+        at: Option<usize>,
+        command: Option<String>,
+    ) -> Result<(String, Log)> {
+        let mut spec = self.verification_spec(id, at, command, true)?;
+        let from = self.store.load(&spec.base)?;
+        let to = self.store.load(&spec.start)?;
+        let (current, skipped) = self.store.capture_in(&self.root, &spec.scope)?;
+        spec.base = self.store.save(&current)?;
+        let candidate = self.store.overlay(&self.root, &from, &to, current)?;
+        spec.start = self.store.save(&candidate)?;
+        spec.skipped = skipped;
+        self.create(spec)
+    }
+
+    fn verification_spec(
+        &self,
+        id: &str,
+        at: Option<usize>,
+        command: Option<String>,
+        recaptured: bool,
+    ) -> Result<Spec> {
         let items = self.read(id, at)?;
         let state = State::from(&items)?;
         ensure!(
@@ -204,8 +234,10 @@ impl Project {
         spec.parent = Some(Parent {
             id: id.into(),
             seq: items.len(),
+            recaptured,
         });
-        self.create(spec)
+        spec.validate()?;
+        Ok(spec)
     }
 
     fn publication(&self, state: &State<'_>, direction: Direction) -> Result<(Tree, Tree, bool)> {
@@ -275,6 +307,74 @@ mod tests {
     use super::*;
     use crate::{model::Response, run::fixture, workspace::Tree};
     use std::process::Command;
+
+    #[test]
+    fn verification_recaptures_unrelated_work_but_rejects_hidden_conflicts() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        let root = root.path();
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(root)
+                .status()?
+                .success()
+        );
+        let project = Project::open(root, home.path())?;
+        let store = &project.store;
+        fs::write(root.join("code"), "old")?;
+        fs::write(root.join("obsolete"), "delete")?;
+        let (mut files, _) = store.capture(root)?;
+        let mut spec = fixture();
+        spec.scope.exclude.push("private".into());
+        spec.base = store.save(&files)?;
+        files.remove("obsolete");
+        files.insert("code".into(), store.entry(b"updated", 0o644)?);
+        files.insert("added".into(), store.entry(b"new", 0o644)?);
+        spec.start = store.save(&files)?;
+        let (id, parent) = project.create(spec)?;
+
+        fs::write(root.join("other"), "mine")?;
+        fs::write(root.join("private"), "excluded")?;
+        let (_, child) = project.verification_on_current(&id, None, None)?;
+        let state = State::from(child.records())?;
+        assert!(state.spec.parent.as_ref().unwrap().recaptured);
+        let before = store.load(&state.spec.base)?;
+        let after = store.load(state.tree)?;
+        assert_eq!(
+            changed(&before, &after).into_iter().collect::<Vec<_>>(),
+            ["added", "code", "obsolete"]
+        );
+        assert_eq!(store.get(&after["other"].id)?, b"mine");
+        assert!(!after.contains_key("private"));
+        assert_eq!(fs::read(root.join("code"))?, b"old");
+        assert_eq!(fs::read(root.join("obsolete"))?, b"delete");
+        assert!(!root.join("added").exists());
+
+        // Both a new ignored file and a now-ignored input are conflicts.
+        fs::write(root.join(".gitignore"), "added\n")?;
+        fs::write(root.join("added"), "ignored")?;
+        let attempt = || project.verification_on_current(&id, None, None);
+        assert!(
+            attempt()
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("conflict in added")
+        );
+        fs::remove_file(root.join("added"))?;
+        fs::write(root.join(".gitignore"), "code\n")?;
+        assert!(
+            attempt()
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("conflict in code")
+        );
+        assert_eq!(project.ids()?.len(), 2);
+        assert_eq!(parent.records().len(), 1);
+        Ok(())
+    }
 
     #[test]
     fn offline_review_fork_and_reconciled_publication() -> Result<()> {

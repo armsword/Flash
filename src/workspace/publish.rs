@@ -46,6 +46,34 @@ fn inspect(root: &File, name: &str) -> Result<Option<Entry>> {
 }
 
 impl Store {
+    // A fresh capture alone cannot distinguish a missing path from an
+    // ignored file or symlink. Check both the real paths and captured bytes.
+    pub(crate) fn overlay(
+        &self,
+        root: &Path,
+        from: &Tree,
+        to: &Tree,
+        mut current: Tree,
+    ) -> Result<Tree> {
+        for file in self.ready_plan(&File::open(root)?, from, to, false)? {
+            let name = file.path;
+            ensure!(
+                current.get(&name) == from.get(&name),
+                "conflict in {name}: changed or missing from current snapshot"
+            );
+            match to.get(&name) {
+                Some(entry) => {
+                    current.insert(name, entry.clone());
+                }
+                None => {
+                    current.remove(&name);
+                }
+            }
+        }
+        validate(&current)?;
+        Ok(current)
+    }
+
     /// Inspect every affected path without changing the checkout. A caller
     /// must recheck the plan under the publication lock before writing.
     pub fn preflight(
@@ -91,6 +119,22 @@ impl Store {
         Ok(files)
     }
 
+    fn ready_plan(
+        &self,
+        root: &File,
+        from: &Tree,
+        to: &Tree,
+        recovering: bool,
+    ) -> Result<Vec<FilePlan>> {
+        let plan = self.preflight(root, from, to, recovering)?;
+        for file in &plan {
+            if let Outcome::Conflict(reason) = &file.outcome {
+                bail!("conflict in {}: {reason}", file.path);
+            }
+        }
+        Ok(plan)
+    }
+
     /// Apply and undo are the same operation with different input trees. An
     /// unfinished publication may already have installed some target bytes.
     /// Only the caller holding a durable intent may opt into reconciliation.
@@ -109,12 +153,7 @@ impl Store {
         let _guard = crate::journal::WriterLock::acquire(lock)
             .context("another publication is in progress")?;
         let root = File::open(root)?;
-        let plan = self.preflight(&root, from, to, recovering)?;
-        for file in &plan {
-            if let Outcome::Conflict(reason) = &file.outcome {
-                bail!("conflict in {}: {reason}", file.path);
-            }
-        }
+        let plan = self.ready_plan(&root, from, to, recovering)?;
         if !recovering {
             record_intent()?;
         }

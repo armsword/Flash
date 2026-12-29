@@ -30,6 +30,10 @@ pub enum Mode {
 pub struct Parent {
     pub id: String,
     pub seq: usize,
+    /// Only the patch came from this parent. Other files came from a
+    /// fresh capture of the checkout at verification time.
+    #[serde(default)]
+    pub recaptured: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
