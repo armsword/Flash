@@ -91,6 +91,9 @@ fn menus(proxy: EventLoopProxy<NativeEvent>) -> Result<Menu> {
 }
 
 pub fn start(home: PathBuf, dir: Option<PathBuf>) -> Result<u8> {
+    // Finder launches a reopenable app. A foreground CLI invocation owns
+    // one window and should return to its shell when that window closes.
+    let reopenable = dir.is_none();
     let events = EventLoopBuilder::<NativeEvent>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("Flash")
@@ -138,7 +141,13 @@ pub fn start(home: PathBuf, dir: Option<PathBuf>) -> Result<u8> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => window.set_visible(false),
+            } => {
+                if reopenable {
+                    window.set_visible(false);
+                } else {
+                    let _ = tx.send(Request::Quit);
+                }
+            }
             Event::Reopen { .. } => {
                 window.set_visible(true);
                 window.set_minimized(false);
