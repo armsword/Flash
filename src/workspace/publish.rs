@@ -5,6 +5,7 @@ use super::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, unlinkat};
+use serde::Serialize;
 use std::{
     fs::{File, Permissions},
     io::Write,
@@ -21,7 +22,75 @@ fn current(dir: &File, name: &str) -> Result<Option<Entry>> {
     }
 }
 
+#[derive(Debug, Serialize)]
+pub struct FilePlan {
+    pub path: String,
+    pub action: &'static str,
+    #[serde(flatten)]
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", content = "reason", rename_all = "snake_case")]
+pub enum Outcome {
+    Ready,
+    AlreadyWritten,
+    Conflict(String),
+}
+
+fn inspect(root: &File, name: &str) -> Result<Option<Entry>> {
+    match parent(root, name, false)? {
+        None => Ok(None),
+        Some((dir, leaf)) => current(&dir, leaf),
+    }
+}
+
 impl Store {
+    /// Inspect every affected path without changing the checkout. A caller
+    /// must recheck the plan under the publication lock before writing.
+    pub fn preflight(
+        &self,
+        root: &File,
+        from: &Tree,
+        to: &Tree,
+        recovering: bool,
+    ) -> Result<Vec<FilePlan>> {
+        validate(from)?;
+        validate(to)?;
+        let mut files = vec![];
+        for name in changed(from, to) {
+            let before = from.get(name);
+            let after = to.get(name);
+            let action = match (before, after) {
+                (None, _) => "create",
+                (_, None) => "delete",
+                _ => "update",
+            };
+            let outcome = match inspect(root, name) {
+                Err(err) => Outcome::Conflict(format!("{err:#}")),
+                Ok(actual) if recovering && actual.as_ref() == after => Outcome::AlreadyWritten,
+                Ok(actual) if actual.as_ref() != before => {
+                    Outcome::Conflict("checkout changed".into())
+                }
+                Ok(_) => {
+                    if let Some(file) = after {
+                        ensure!(
+                            self.get(&file.id)?.len() == file.size,
+                            "size mismatch for {name}"
+                        );
+                    }
+                    Outcome::Ready
+                }
+            };
+            files.push(FilePlan {
+                path: name.into(),
+                action,
+                outcome,
+            });
+        }
+        Ok(files)
+    }
+
     /// Apply and undo are the same operation with different input trees. An
     /// unfinished publication may already have installed some target bytes.
     /// Only the caller holding a durable intent may opt into reconciliation.
@@ -39,39 +108,19 @@ impl Store {
             .open(self.0.join("publish.lock"))?;
         let _guard = crate::journal::WriterLock::acquire(lock)
             .context("another publication is in progress")?;
-        validate(from)?;
-        validate(to)?;
         let root = File::open(root)?;
-        let mut pending = vec![];
-        for name in changed(from, to) {
-            let before = from.get(name);
-            let after = to.get(name);
-            let actual =
-                match parent(&root, name, false).with_context(|| format!("inspect {name}"))? {
-                    None => None,
-                    Some((dir, leaf)) => {
-                        current(&dir, leaf).with_context(|| format!("inspect {name}"))?
-                    }
-                };
-            if recovering && actual.as_ref() == after {
-                continue;
+        let plan = self.preflight(&root, from, to, recovering)?;
+        for file in &plan {
+            if let Outcome::Conflict(reason) = &file.outcome {
+                bail!("conflict in {}: {reason}", file.path);
             }
-            ensure!(
-                actual.as_ref() == before,
-                "conflict in {name}: checkout changed"
-            );
-            if let Some(file) = after {
-                ensure!(
-                    self.get(&file.id)?.len() == file.size,
-                    "size mismatch for {name}"
-                );
-            }
-            pending.push((name, before, after));
         }
         if !recovering {
             record_intent()?;
         }
-        for (name, before, after) in pending {
+        for file in plan.into_iter().filter(|f| f.outcome == Outcome::Ready) {
+            let name = file.path.as_str();
+            let (before, after) = (from.get(name), to.get(name));
             let (dir, leaf) = parent(&root, name, true)?.context("missing parent")?;
             self.install(&dir, leaf, before, after)
                 .with_context(|| format!("publish {name}"))?;
@@ -162,6 +211,13 @@ mod tests {
         store.materialize(root, &a)?;
         fs::write(root.join("z"), "mine")?;
         fs::write(root.join("other"), "unrelated")?;
+        let plan = store.preflight(&File::open(root)?, &a, &b, false)?;
+        assert_eq!(
+            plan.iter().map(|p| p.action).collect::<Vec<_>>(),
+            ["update", "create", "delete"]
+        );
+        assert!(matches!(plan[2].outcome, Outcome::Conflict(_)));
+        assert!(!root.join("dir").exists());
         assert!(store.publish(root, &a, &b, false, || panic!()).is_err());
         assert_eq!(fs::read(root.join("a"))?, b"old");
         fs::write(root.join("z"), "old")?;
@@ -204,6 +260,9 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(fs::read(root.join("z"))?, b"late");
         assert_eq!(fs::read(root.join("a"))?, b"first");
+        let plan = store.preflight(&File::open(root)?, &a, &b, true)?;
+        assert_eq!(plan[0].outcome, Outcome::AlreadyWritten);
+        assert!(matches!(plan[1].outcome, Outcome::Conflict(_)));
         assert!(store.publish(root, &a, &b, true, || panic!()).is_err());
         fs::write(root.join("z"), "old")?;
         store.publish(root, &a, &b, true, || panic!())?;

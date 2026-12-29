@@ -3,6 +3,7 @@ mod checkout;
 mod publish;
 mod scope;
 pub use checkout::git_root;
+pub use publish::{FilePlan, Outcome};
 pub use scope::Scope;
 
 use anyhow::{Context, Result, ensure};
