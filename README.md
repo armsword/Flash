@@ -7,7 +7,7 @@ It saves a revision for each change. A check belongs to the exact revision it
 tested. Keep coding while the agent works, inspect an earlier attempt, then
 apply or undo the change from the terminal.
 
-[Product decisions](docs/product.md) · [Design](docs/design.md) · [Measurements](docs/measurements.md)
+[中文指南](README.zh-CN.md) · [Product decisions](docs/product.md) · [Design](docs/design.md) · [Measurements](docs/measurements.md)
 
 ## Try a repair without an API key
 

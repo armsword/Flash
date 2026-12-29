@@ -1,0 +1,120 @@
+# Flash
+
+[English](README.md) · [产品目标](docs/product.md) · [设计](docs/design.md) · [实测记录](docs/measurements.md)
+
+Flash 是一个用 Rust 编写的编程智能体运行时。你可以把未提交的工作交给它，然后继续写代码。Flash 在独立快照上修改文件。每次编辑都有版本，每次检查都指向受测版本。你可以先看补丁和检查结果，再决定是否应用。
+
+## 先看一次完整修复
+
+在当前 Git 仓库中运行以下命令。需要 Rust 1.89 及以上版本和 Git。首次构建需要下载锁定的依赖。
+
+```sh
+cargo run --locked -- demo
+cargo run --locked -- diff
+cargo run --locked -- web
+```
+
+打开终端打印的本机地址。按右侧的版本号查看修复过程。
+
+| 步骤 | 可核对的证据 |
+| --- | --- |
+| #7 | 21 个条目，每页 10 个。原实现只返回 2 页，测试要求 3 页。 |
+| #11 | 补丁只改一行。此时新版本还没有检查结果。 |
+| #14 | 整页和尾页两项测试均通过。 |
+
+```diff
+-    items / page_size
++    items.div_ceil(page_size)
+```
+
+演示用固定脚本提供决策。实际运行的工具、文件存储、检查和回放逻辑与模型任务相同。构建后可离线运行，无需 API 密钥。演示补丁不能应用到你的仓库。
+
+## 在项目中使用
+
+用 `cargo install --locked --path .` 安装命令。在目标仓库中运行 `flash`，也可以用 `flash -C /path/to/repo` 指定仓库。
+
+设置支持 Chat Completions 和工具调用的模型。以下示例假设你已在环境中设置 `DEEPSEEK_API_KEY`。将模型 ID 换成你的服务支持的值。
+
+```sh
+export FLASH_BASE_URL=https://api.deepseek.com
+export FLASH_MODEL='your-model-id'
+
+flash ask '分页逻辑在哪里？给出文件和行号。'
+flash run --allow-write src --exclude private \
+  --check 'cargo test --locked' \
+  '修复分页遗漏尾页的问题，在 src 下添加回归测试。'
+```
+
+`ask` 只能查阅快照和记录计划。`run` 可以提出文件改动。内置工具有文件列表、字面量搜索、读取、计划、差异、编辑、新建、删除和检查。模型必须先读取现有文件才能编辑。每次替换必须精确匹配一处原文。Flash 不加载插件，也不向模型开放任意 shell 命令。
+
+**检查命令拥有当前用户的系统权限。** 你指定的命令可能执行模型写入的代码。Flash 在临时目录中运行 `/bin/sh -c`，提供临时 HOME 和精简的环境变量。检查产生的临时文件会丢弃。检查进程仍能访问网络和外部绝对路径。请在隔离机器中检查不受信任的代码。也可以先省略 `--check`，看过补丁再用 `verify` 验证。
+
+### 连接本地模型
+
+本地服务如果支持 JSON Schema，可以使用 `--structured`。每轮只返回一个操作。下面的例子假设服务已启动，模型别名为 `local`。
+
+```sh
+flash ask --structured --base-url http://127.0.0.1:8080/v1 \
+  --model local '读取 src/lib.rs，说明公开接口的用途。'
+```
+
+| 设置 | 作用 |
+| --- | --- |
+| `--model` 或 `FLASH_MODEL` | 指定模型 ID。 |
+| `--base-url` 或 `FLASH_BASE_URL` | Flash 在地址后加 `/chat/completions`。仅回环地址允许明文 HTTP。禁用重定向。 |
+| `OPENAI_API_KEY`、`DEEPSEEK_API_KEY` | 只发送到对应厂商的 API 源。默认使用 `https://api.openai.com/v1`。只设置 DeepSeek 厂商密钥时，默认使用 `https://api.deepseek.com`。 |
+| `FLASH_API_KEY` | 优先使用这个密钥访问选定的端点。本地无认证服务应取消该变量。 |
+| `FLASH_STRUCTURED=true` | 等同于 `--structured`。 |
+
+## 查证、应用与撤销
+
+`flash runs` 列出当前仓库的任务。`flash show` 和 `flash diff` 默认选取最近更新的任务。脚本应固定任务 ID。以下 `ID` 可使用至少四位的唯一前缀。`N` 是 `show` 中的事件编号。
+
+| 目的 | 命令 |
+| --- | --- |
+| 查看调用记录和检查输出 | `flash show ID` |
+| 导出补丁 | `flash diff ID > proposal.patch` |
+| 查看第 N 步后的补丁 | `flash diff ID --at N` |
+| 在本机网页查看版本、检查和补丁 | `flash web` |
+| 独立检查历史版本 | `flash verify ID --at N --check 'cargo test --locked'` |
+| 从该版本另试一种修法 | `flash fork ID --at N '保留公开接口并简化实现'` |
+| 继续暂停的任务并增加五次请求 | `flash resume ID --extra-requests 5` |
+| 把完成的方案写入工作区 | `flash apply ID` |
+| 撤销该次写入 | `flash undo ID` |
+
+`verify` 不请求模型。它产生一个独立的子任务。已有检查命令时可以省略 `--check`。要接受某个历史版本，请对验证通过的**子任务 ID** 执行 `apply`。`fork` 从选定版本开始，保留原始基线、模型配置和路径限制，使用新目标重新构造模型上下文。
+
+没有配置检查的已完成方案会标记为 `unverified`。你仍可手动应用。写入前，Flash 会检查所有涉及的路径。如果文件已有其他改动，它会拒绝写入。撤销时也会检查。两种操作都保留无关改动和 Git 暂存区。替换单个文件是原子操作。多个文件之间没有全局事务。操作中断后可重复同一命令。遇到未知版本时，Flash 会停下。
+
+## 范围和预算
+
+- 重复使用 `--exclude PATH` 可以在读取前排除多个文件或目录。`--allow-write PATH` 把修改限定在指定路径。两项都使用大小写精确匹配的仓库相对路径。目录规则包括后代路径。排除规则优先。不支持通配符。
+- `--stop-on-pass` 会在每批编辑完成后执行检查。第一次通过就停止。请使用能覆盖目标行为的检查。与 `--structured` 合用时，模型可以明确报告阻塞并暂停。文字声明不能代替已通过的编辑。
+- `--max-requests` 默认允许 30 次模型请求，含重试。`--context-kib` 默认允许 96 KiB 的序列化消息，不含工具定义。超限时整组移除较早的工具调用和结果。保留原始目标及最近的完整记录。
+- `--max-output-tokens` 或 `FLASH_MAX_OUTPUT_TOKENS` 请求服务限制每次输出。服务报告输出被截断时，Flash 会丢弃该响应中的全部调用。
+- `--request-timeout` 默认 300 秒。单次响应超时就暂停。`--check-timeout` 默认 120 秒。按 Ctrl+C 可中断任务。若检查已开始却没有结果，先核对外部影响。仅在决定重试后运行 `flash resume ID --retry-check`。
+
+## 数据边界
+
+Flash 快照包含 Git 跟踪文件和未被忽略的未跟踪文件，使用工作区当前内容。它跳过符号链接、特殊文件、Git 元数据和[常见敏感文件名](src/workspace/mod.rs)。文件名过滤无法识别全部秘密。任务描述、根目录 `AGENTS.md` 的指导内容、检查命令、代码片段和工具输出都可能发往模型。请勿把密钥放入这些内容。
+
+单次快照最多包含 50,000 个文件，每个文件最多 16 MiB，总量最多 512 MiB。编辑对象为不超过 1 MiB 的 UTF-8 文本。一个方案最多涉及 128 个路径，改动后的文件合计最多 8 MiB。
+
+本地状态按顺序使用 `FLASH_HOME`、`$XDG_STATE_HOME/flash` 或 `~/.local/state/flash`。请使用仓库以外的绝对路径。该目录保存明文源文件快照、日志、检查输出和模型续接数据。数据不会自动清理。请保护该目录及只读网页的访问地址。
+
+## 脚本和开发验证
+
+```sh
+flash run --json --events --check 'cargo test --locked' - \
+  < task.txt > result.json 2> progress.jsonl
+
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+`--json` 把最终结果写到标准输出。`--events` 将 JSON Lines 事件写到标准错误。带序号的事件已落盘。文本增量可能中断。任务完成返回 0，暂停或命令用法错误返回 2，其他命令错误返回 1，用户中断返回 130。
+
+自动化脚本应同时检查 `status` 和 `passed`。`verified` 表示当前方案已通过指定检查。`no_changes` 表示没有文件改动。`uninspected` 表示回答缺少成功的仓库读取记录。任务完成本身不能证明修复有效。
+
+测试使用本地回环服务，无需模型凭据。完整测量方法见[实测记录](docs/measurements.md)。项目使用 [Apache License 2.0](LICENSE)。
