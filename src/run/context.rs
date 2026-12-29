@@ -64,6 +64,14 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
                 let assistant = reply.message();
                 let mut bytes = size(&assistant)?;
                 let mut group = vec![assistant];
+                // A final answer without an automatic check can re-enter
+                // history only when a failed proposal was explicitly resumed.
+                if reply.calls.is_empty() && outputs.is_empty() {
+                    let resume = json!({"role":"user","content":
+                        "Continue after the failed check. Use the recorded failure to repair the proposal."});
+                    bytes += size(&resume)?;
+                    group.push(resume);
+                }
                 for output in outputs.drain(..).rev() {
                     let text = clip(&output.text, 16 * 1024);
                     let msg = if let Some(id) = &output.id {

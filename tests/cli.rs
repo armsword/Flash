@@ -511,6 +511,11 @@ fn loopback_verify_works_after_the_provider_is_gone() {
             .status
             .success()
     );
+    let failed_id = failure["id"].as_str().unwrap();
+    let retry = f.flash().args(["resume", failed_id]).output().unwrap();
+    assert!(!retry.status.success());
+    assert!(String::from_utf8_lossy(&retry.stderr).contains("fork to repair"));
+    assert_eq!(f.json(&["show", failed_id])["run"], failure);
     let verified = f.json(&["verify", id, "--at", "4"]);
     assert_eq!(verified["status"], "verified");
     assert_eq!(verified["requests"], 0);

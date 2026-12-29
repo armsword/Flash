@@ -111,6 +111,11 @@ impl Driver<'_> {
         let state = State::from(self.log.records())?;
         ensure!(!state.done, "run is complete; fork it for further work");
         ensure!(
+            state.spec.mode != super::Mode::Verify
+                || state.last_check.is_none_or(check::Check::passed),
+            "verification failed; fork to repair, or verify another revision"
+        );
+        ensure!(
             state.uncertain == retry_check,
             "use --retry-check only to explicitly repeat an interrupted check"
         );
@@ -349,6 +354,52 @@ mod tests {
         );
         assert_eq!(store.get(&store.load(state.tree)?["number"].id)?, b"2");
         assert_eq!(store.get(&store.load(&spec.base)?["number"].id)?, b"1");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn resume_after_a_failed_explicit_check_continues_repair() -> Result<()> {
+        let (tmp, store, mut log, _) = setup(r#"test "$(cat number)" = 2"#)?;
+        let mut script = Script::default();
+        let check = Call {
+            id: "test".into(),
+            name: "check".into(),
+            arguments: "{}".into(),
+        };
+        script.replies.extend([
+            Ok(Response::new(String::new(), vec![check])),
+            Ok(answer()),
+            Ok(edit()),
+            Ok(answer()),
+        ]);
+        Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        }
+        .drive(&mut script)
+        .await?;
+        assert_eq!(State::from(log.records())?.status(), "paused");
+        drop(log);
+        let mut log = Log::open(&tmp.path().join("log"), false)?;
+        let mut driver = Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        };
+        driver.resume(0, false)?;
+        driver.drive(&mut script).await?;
+        let last = script.prompts[2].last().unwrap();
+        assert_eq!(last["role"], "user");
+        assert!(last["content"].as_str().unwrap().contains("failed check"));
+        assert_eq!(State::from(log.records())?.status(), "verified");
+        assert_eq!(
+            log.records()
+                .iter()
+                .filter(|item| { matches!(item.event, Event::CheckStarted { .. }) })
+                .count(),
+            2
+        );
         Ok(())
     }
 

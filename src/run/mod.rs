@@ -284,6 +284,14 @@ impl<'a> State<'a> {
                 extra_requests,
                 retry_check,
             } => {
+                // After an explicit failed check the model may give up. The
+                // operator can resume that proposal without rerunning a check
+                // or losing the failed receipt.
+                if self.last_check.is_some_and(|check| !check.passed())
+                    && self.reply.is_some_and(|reply| reply.calls.is_empty())
+                {
+                    self.reply = None;
+                }
                 self.paused = None;
                 self.budget += extra_requests;
                 if *retry_check {
