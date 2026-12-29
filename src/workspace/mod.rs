@@ -118,7 +118,7 @@ impl Store {
     }
 }
 
-fn validate(tree: &Tree) -> Result<()> {
+pub(crate) fn validate(tree: &Tree) -> Result<()> {
     ensure!(
         tree.len() <= MAX_FILES,
         "snapshot exceeds {MAX_FILES} files"
