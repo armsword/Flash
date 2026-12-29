@@ -18,6 +18,24 @@ fn size(value: &Value) -> Result<usize> {
     Ok(serde_json::to_vec(value)?.len() + 1)
 }
 
+// The latest note supersedes earlier guidance. Keep it at the point where
+// the operator intervened, even if the preceding exchanges are evicted.
+fn guidance(records: &[Item]) -> Option<(usize, Value)> {
+    let mut after = 0;
+    for item in records.iter().rev() {
+        match &item.event {
+            Event::Assistant { .. } => after += 1,
+            Event::Resumed {
+                note: Some(note), ..
+            } => {
+                return Some((after, json!({"role":"user","content":note})));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Preserve the original task and take a suffix of entire assistant/tool
 /// exchanges. An ejected call may never leave an orphan tool result.
 pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -> Result<Prompt> {
@@ -112,6 +130,7 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     // escaping or additional instructions put the wire representation over.
     let mut omitted = total - groups.len();
     let mut group_lengths = groups.iter().map(Vec::len).collect::<Vec<_>>();
+    let note = guidance(records);
     messages.extend(groups.into_iter().rev().flatten());
     loop {
         if omitted > 0 || spec.parent.is_some() {
@@ -130,6 +149,11 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
             );
             messages[1]["content"] = json!(format!("{goal}{summary}"));
         }
+        let note_index = note.as_ref().map(|(after, msg)| {
+            let index = messages.len() - group_lengths.iter().take(*after).sum::<usize>();
+            messages.insert(index, msg.clone());
+            index
+        });
         let input_bytes = spec.provider.input_bytes(&messages, spec.policy())?;
         if input_bytes <= spec.context_bytes {
             return Ok(Prompt {
@@ -137,6 +161,9 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
                 input_bytes,
                 omitted,
             });
+        }
+        if let Some(index) = note_index {
+            messages.remove(index);
         }
         let len = group_lengths
             .pop()
@@ -227,6 +254,25 @@ mod tests {
         let p = build_prompt(&store, &base, &base, &log)?;
         assert!(p.input_bytes <= 32768);
         assert_eq!(p.omitted, 99);
+        assert_eq!(p.messages.last().unwrap()["tool_call_id"], "call-99");
+        let intervention = |note: &str| Item {
+            at_ms: 0,
+            seq: 0,
+            event: Event::Resumed {
+                note: Some(note.into()),
+                extra_requests: 1,
+                retry_check: false,
+            },
+        };
+        log.insert(1, intervention("old note"));
+        log.insert(4, intervention("Only touch the parser."));
+        let p = build_prompt(&store, &base, &base, &log)?;
+        assert!(p.input_bytes <= 32768);
+        assert_eq!(
+            p.messages[2],
+            json!({"role":"user","content":"Only touch the parser."})
+        );
+        assert!(!serde_json::to_string(&p.messages)?.contains("old note"));
         assert_eq!(p.messages.last().unwrap()["tool_call_id"], "call-99");
         log.pop();
         assert!(build_prompt(&store, &base, &base, &log).is_err());

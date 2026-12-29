@@ -167,3 +167,12 @@ to produce `items.div_ceil(size)` and pass all four assertions. A new
 `verify` run repeated the check offline. Applying and undoing that result
 restored the original source byte for byte. These guided attempts do not
 count towards the table.
+
+### Guidance on a paused run
+
+We copied the paused Unicode run from the last row and used
+`resume --extra-requests 3 --note`. The note explained that `Iterator::next`
+already handles empty input and asked to remove the extra branch. The next
+request produced a passing edit. The independent cases passed and undo
+restored the source. The expression still had a redundant
+`.and_then(|c| Some(c))`. The test covered behavior only.

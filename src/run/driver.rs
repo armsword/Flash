@@ -108,6 +108,15 @@ impl Driver<'_> {
     }
 
     pub fn resume(&mut self, extra_requests: usize, retry_check: bool) -> Result<()> {
+        self.resume_with_note(extra_requests, retry_check, None)
+    }
+
+    pub fn resume_with_note(
+        &mut self,
+        extra_requests: usize,
+        retry_check: bool,
+        note: Option<String>,
+    ) -> Result<()> {
         let state = State::from(self.log.records())?;
         ensure!(!state.done, "run is complete; fork it for further work");
         ensure!(
@@ -123,9 +132,27 @@ impl Driver<'_> {
             extra_requests <= 500 && state.budget + extra_requests <= 1000,
             "request limit exceeded"
         );
+        if let Some(text) = &note {
+            ensure!(
+                !text.trim().is_empty() && text.len() <= 4096,
+                "note must be 1..4096 bytes"
+            );
+            // Guidance cannot change a tool call the model already issued.
+            ensure!(
+                matches!(state.spec.mode, super::Mode::Ask | super::Mode::Propose)
+                    && !state.uncertain
+                    && matches!(state.next(), Action::Request | Action::Pause(_)),
+                "cannot add a note before pending work completes; fork to change course"
+            );
+            ensure!(
+                state.requests < state.budget + extra_requests,
+                "use --extra-requests to send the note"
+            );
+        }
         self.commit(Event::Resumed {
             extra_requests,
             retry_check,
+            note,
         })
     }
 
@@ -429,6 +456,11 @@ mod tests {
             store: &store,
             observer: &mut (),
         };
+        assert!(
+            driver
+                .resume_with_note(0, false, Some("change direction".into()))
+                .is_err()
+        );
         driver.resume(0, false)?;
         driver.drive(&mut script).await?;
         assert_eq!(
@@ -459,6 +491,11 @@ mod tests {
             observer: &mut (),
         };
         assert!(driver.resume(0, false).is_err());
+        assert!(
+            driver
+                .resume_with_note(0, true, Some("retry".into()))
+                .is_err()
+        );
         driver.resume(0, true)?;
         driver.drive(&mut Script::default()).await?;
         let state = State::from(log.records())?;

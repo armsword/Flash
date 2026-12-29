@@ -177,7 +177,14 @@ pub fn steps(items: &[Item]) -> Vec<Step> {
                 }
             }
             Event::Paused { reason } => ("paused", reason.clone()),
-            Event::Resumed { .. } => ("resumed", "Continued run".into()),
+            Event::Resumed { note, .. } => {
+                if let Some(text) = note {
+                    row.detail = text.clone();
+                    ("resumed", "Operator guidance".into())
+                } else {
+                    ("resumed", "Continued run".into())
+                }
+            }
             Event::Done => ("done", "Run completed".into()),
             Event::Publishing { direction } => ("publishing", format!("{direction:?}")),
             Event::Published { direction } => (

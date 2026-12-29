@@ -151,6 +151,8 @@ pub enum Event {
     Resumed {
         extra_requests: usize,
         retry_check: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     Done,
     Publishing {
@@ -299,6 +301,7 @@ impl<'a> State<'a> {
             Event::Resumed {
                 extra_requests,
                 retry_check,
+                ..
             } => {
                 // After an explicit failed check the model may give up. The
                 // operator can resume that proposal without rerunning a check
@@ -557,6 +560,7 @@ mod tests {
             Event::Resumed {
                 extra_requests: 1,
                 retry_check: false,
+                note: None,
             },
         );
         assert!(matches!(State::from(&log)?.next(), Action::Request));

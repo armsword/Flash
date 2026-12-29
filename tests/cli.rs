@@ -294,7 +294,19 @@ fn loopback_budget_pause_resume_and_fork_share_snapshots() {
     let s: Value = serde_json::from_slice(&paused.stdout).unwrap();
     assert_eq!(s["status"], "paused");
     let id = s["id"].as_str().unwrap();
-    let resumed = f.json(&["resume", id, "--extra-requests", "2"]);
+    for note in ["", "no budget"] {
+        assert!(
+            !f.flash()
+                .args(["resume", id, "--note", note])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert_eq!(f.json(&["show", id])["run"], s);
+    let note = "Keep the proposal as it is. Explain the result.";
+    let resumed = f.json(&["resume", id, "--extra-requests", "2", "--note", note]);
     assert_eq!(resumed["answer"], "done");
     assert_eq!(resumed["tree"], s["tree"]);
     let child = f
@@ -314,6 +326,17 @@ fn loopback_budget_pause_resume_and_fork_share_snapshots() {
     assert_eq!(answer["answer"], "alternate");
     assert_eq!(f.json(&["show", id])["run"], resumed);
     let requests = server.join().unwrap();
+    let last = requests[1]["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last, &json!({"role":"user","content":note}));
+    assert!(!requests[3]["messages"].to_string().contains(note));
+    let review = f.json(&["show", id]);
+    assert!(
+        review["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["kind"] == "resumed" && s["detail"] == note)
+    );
     assert!(requests[3]["messages"].to_string().contains("one"));
     assert!(!f.root.path().join("first").exists());
 }
@@ -1074,10 +1097,15 @@ fn loopback_structured_repair_stops_for_evidence_or_a_concrete_blocker() {
     assert_eq!(run["paused"], "Need to inspect another path");
     assert!(run["passed"].is_null());
     assert_eq!(run["reported"], 2);
-    let resumed = f.json(&["resume", run["id"].as_str().unwrap()]);
+    let note = "Only edit note. Use the result of the earlier read.";
+    let resumed = f.json(&["resume", run["id"].as_str().unwrap(), "--note", note]);
     assert_eq!(resumed["status"], "verified");
     assert_eq!(resumed["requests"], 3);
     let sent = server.join().unwrap();
+    assert_eq!(
+        sent[2]["messages"].as_array().unwrap().last().unwrap()["content"],
+        note
+    );
     for body in &sent[1..] {
         let variants = body["response_format"]["json_schema"]["schema"]["oneOf"]
             .as_array()

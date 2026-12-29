@@ -91,6 +91,7 @@ Pick only the operations you need.
 | Test that exact revision without a model | `flash verify ID --at N --check 'cargo test --locked'` |
 | Try another approach from that revision | `flash fork ID --at N 'Keep the API and simplify the fix'` |
 | Continue a paused run with five additional requests | `flash resume ID --extra-requests 5` |
+| Add guidance without losing context | `flash resume ID --note 'Keep the public API'` |
 | Accept a completed proposal | `flash apply ID` |
 | Reverse that publication | `flash undo ID` |
 
@@ -98,6 +99,12 @@ Pick only the operations you need.
 original check. Apply the verified **child ID** to take a historical fix.
 `fork` starts with the selected files and a new goal. It keeps the original
 base, provider and path restrictions.
+
+Use `resume --note` to guide a paused task. Read up to 4,096 bytes from
+stdin with `--note -`. Flash keeps the latest note in context and retains
+earlier notes in local history. Guidance cannot change tool permissions or
+the check. Add `--extra-requests` if the budget is spent. Resolve pending
+tools and checks before adding a note, or start a fork.
 
 The web view links independent checks of the same snapshot from the 60
 most recent runs. A failed check hides the apply hint. Each result is

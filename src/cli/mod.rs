@@ -53,6 +53,9 @@ enum Command {
         /// Explicitly repeat a check whose outcome was lost
         #[arg(long)]
         retry_check: bool,
+        /// Guide the next model request. Replaces the prior note. Use "-" for stdin
+        #[arg(long, conflicts_with = "retry_check")]
+        note: Option<String>,
     },
     /// Start a new task from a saved proposal, keeping the original base
     Fork {
@@ -206,6 +209,7 @@ pub async fn run() -> Result<u8> {
             id,
             extra_requests,
             retry_check,
+            note,
         } => {
             let id = project.resolve(Some(&id))?;
             let mut log = project.writer(&id)?;
@@ -221,7 +225,11 @@ pub async fn run() -> Result<u8> {
                 store: &project.store,
                 observer: &mut (),
             }
-            .resume(extra_requests, retry_check)?;
+            .resume_with_note(
+                extra_requests,
+                retry_check,
+                note.map(task::goal).transpose()?,
+            )?;
             return match chat {
                 Some(model) => execute(&project, id, log, model, cli.output).await,
                 None if verify => execute(&project, id, log, task::VerifyOnly, cli.output).await,
