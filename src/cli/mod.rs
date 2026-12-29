@@ -65,6 +65,15 @@ enum Command {
         /// Start immediately after this event
         #[arg(long)]
         at: Option<usize>,
+        /// Use this model for the new run only
+        #[arg(long)]
+        model: Option<String>,
+        /// Send the new task and requested file contents to this API base
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Use JSON Schema actions. Pass --structured=false for native tools
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        structured: Option<bool>,
     },
     /// Serve a private read-only review on 127.0.0.1
     Web {
@@ -302,13 +311,27 @@ pub async fn run() -> Result<u8> {
                 None => execute(&project, id, log, demo::Demo, cli.output).await,
             };
         }
-        Command::Fork { id, at, goal } => {
+        Command::Fork {
+            id,
+            at,
+            goal,
+            model,
+            base_url,
+            structured,
+        } => {
             let id = project.resolve(Some(&id))?;
-            let items = project.read(&id, at)?;
-            let spec = State::from(&items)?.spec;
-            anyhow::ensure!(spec.mode != Mode::Demo, "demo proposals are self-contained");
+            let mut spec = project.fork_spec(&id, at, task::goal(goal)?)?;
+            if let Some(model) = model {
+                spec.provider.model = model;
+            }
+            if let Some(base_url) = base_url {
+                spec.provider.base_url = base_url;
+            }
+            if let Some(structured) = structured {
+                spec.provider.structured = structured;
+            }
             let model = task::client(&spec.provider)?;
-            let (next, log) = project.fork(&id, Some(items.len()), task::goal(goal)?)?;
+            let (next, log) = project.create(spec)?;
             return execute(&project, next, log, model, cli.output).await;
         }
         Command::Web { port } => web::start(project, port, cli.output.json).await?,

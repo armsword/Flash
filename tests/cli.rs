@@ -1354,3 +1354,92 @@ fn loopback_compare_isolates_edits_without_changing_the_proposal_base() {
     assert_eq!(fs::read(f.root.path().join("note")).unwrap(), b"second\n");
     assert_eq!(fs::read(f.root.path().join("other")).unwrap(), b"last\n");
 }
+
+#[test]
+fn loopback_fork_changes_models_without_sharing_the_previous_conversation() {
+    use serde_json::json;
+    let fixture = Fixture::new();
+    let mut original = response(
+        "old response",
+        &[(
+            "create",
+            "create",
+            json!({"path":"note","content":"first version"}),
+        )],
+    );
+    original["choices"][0]["message"]["reasoning_content"] = json!("old provider data");
+    let (url, server) = serve(vec![original, response("old conclusion", &[])]);
+    let first = fixture.json(&[
+        "run",
+        "private original goal",
+        "--model",
+        "first",
+        "--base-url",
+        &url,
+        "--allow-write",
+        "note",
+        "--check",
+        "test -s note",
+    ]);
+    server.join().unwrap();
+    let id = first["id"].as_str().unwrap();
+    let file = fixture.root.path().join("note");
+    fs::write(&file, "local drift").unwrap();
+    let (next, server) = serve(vec![
+        response(r#"{"read":{"path":"note"}}"#, &[]),
+        response(
+            r#"{"edit":{"path":"note","old":"first version","new":"second version"}}"#,
+            &[],
+        ),
+        response(r#"{"answer":"ready"}"#, &[]),
+    ]);
+    let second = fixture.json(&[
+        "fork",
+        id,
+        "--base-url",
+        &next,
+        "--model",
+        "second",
+        "--structured",
+        "refine note",
+    ]);
+    let sent = server.join().unwrap();
+    assert_eq!(sent[0]["model"], "second");
+    assert_eq!(sent[0]["response_format"]["type"], "json_schema");
+    assert!(sent[1]["messages"].to_string().contains("first version"));
+    let wire = serde_json::to_string(&sent).unwrap();
+    for private in [
+        "old provider data",
+        "old response",
+        "old conclusion",
+        "private original goal",
+        "local drift",
+        &url,
+    ] {
+        assert!(!wire.contains(private));
+    }
+    assert_eq!(second["parent"]["id"], id);
+    assert_eq!(second["status"], "verified");
+    assert_eq!(second["base"], first["base"]);
+    assert_eq!(second["check"], first["check"]);
+    assert_eq!(second["allow_write"], first["allow_write"]);
+    assert_ne!(second["tree"], first["tree"]);
+    let (native, server) = serve(vec![
+        response("", &[("r", "read", json!({"path":"note"}))]),
+        response("reviewed", &[]),
+    ]);
+    let third = fixture.json(&[
+        "fork",
+        second["id"].as_str().unwrap(),
+        "review",
+        "--structured=false",
+        "--base-url",
+        &native,
+    ]);
+    let native_requests = server.join().unwrap();
+    assert!(native_requests[0]["tools"].is_array());
+    assert_eq!(third["model"], "second");
+    assert_eq!(third["tree"], second["tree"]);
+    assert_eq!(fixture.json(&["show", id])["run"], first);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "local drift");
+}

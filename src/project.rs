@@ -150,6 +150,13 @@ impl Project {
     }
 
     pub fn fork(&self, id: &str, at: Option<usize>, goal: String) -> Result<(String, Log)> {
+        self.create(self.fork_spec(id, at, goal)?)
+    }
+
+    /// Prepare a new goal against one immutable revision. The caller can
+    /// select another provider before creating the run. No prior messages
+    /// or provider-specific continuation fields belong to this spec.
+    pub fn fork_spec(&self, id: &str, at: Option<usize>, goal: String) -> Result<Spec> {
         let items = self.read(id, at)?;
         let state = State::from(&items)?;
         ensure!(
@@ -167,7 +174,7 @@ impl Project {
             id: id.into(),
             seq: items.len(),
         });
-        self.create(spec)
+        Ok(spec)
     }
 
     /// Recheck a historical proposal without asking a model or changing the

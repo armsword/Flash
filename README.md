@@ -100,7 +100,15 @@ Pick only the operations you need.
 `verify` creates an independent run with its own ID. It can reuse the
 original check. Apply the verified **child ID** to take a historical fix.
 `fork` starts with the selected files and a new goal. It keeps the original
-base, provider and path restrictions.
+base, provider and path restrictions by default.
+
+Only a fork can switch providers on an existing proposal. For example,
+`flash fork ID --base-url http://127.0.0.1:8080/v1 --model local --structured 'Simplify the fix'`
+sends the new task to a local service. Use `--structured=false` for native
+tool calls. The new provider can receive file contents, repository guidance
+and the check command. It receives no prior conversation or private provider
+state. Check `FLASH_API_KEY` before changing endpoints. A resume always
+uses the original provider.
 
 Use `resume --note` to guide a paused task. Read up to 4,096 bytes from
 stdin with `--note -`. Flash keeps the latest note in context and retains
