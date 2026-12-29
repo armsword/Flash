@@ -31,6 +31,34 @@ for `show --json` and 17.274 ms for `diff`. After
 skipping Git startup for known checkouts, the same benchmark measured
 2.724 ms and 2.695 ms respectively. Both made zero model requests.
 
+## One complete headless turn
+
+The [turn fixture](../examples/turn.rs) sends the same task to each binary.
+It uses one Git checkout with a single Rust file, an isolated home, separate
+state and the same streaming Chat Completions fixture on loopback. Both
+programs must return exactly `OK` and a newline. No model inference or tool
+use is involved. Initialization of the temporary Maka root is outside the
+timer. No host is started in advance. The CLI handles its normal lifecycle.
+
+The release binary at `706e284` and Maka 0.3.0 ran in alternating order on
+the same Apple Silicon Mac. After two warm-ups per binary, the medians
+over eleven runs per binary were as follows.
+
+| From process launch | Flash | Maka |
+| --- | ---: | ---: |
+| Until the fixture received the task, ms | 26.348 | 295.526 |
+| Until the process exited, ms | 31.965 | 303.096 |
+| Task request body including tool definitions, bytes | 3,548 | 16,116 |
+
+This measures the overhead of starting a new headless task in a tiny
+repository. An attached host, larger checkout or real inference can change
+the result substantially. Body bytes are not token counts.
+
+```sh
+cargo build --release --locked
+cargo run --locked --example turn -- ./target/release/flash "$(command -v maka)"
+```
+
 ## A real local repair
 
 Run at `41a5433` with an existing DeepSeek-R1 7B model, llama.cpp b13792,
