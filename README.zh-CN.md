@@ -1,27 +1,49 @@
 # Flash
 
-[English](README.md) · [交互设计](docs/terminal.md) · [产品目标](docs/product.md) · [运行时](docs/design.md) · [实测](docs/measurements.md)
+[English](README.md) · [桌面版](docs/desktop.md) · [终端版](docs/terminal.md) · [产品目标](docs/product.md) · [运行时](docs/design.md) · [实测](docs/measurements.md)
 
-Flash 是一个用 Rust 编写的终端编程助手。输入 `flash`，直接和它对话。你可以问代码是怎么工作的，也可以让它修改文件、运行测试。**你确认后，Flash 才把补丁写入项目。**
+Flash 是用 Rust 编写的编程助手。你可以直接提问，也可以打开 Git 项目，让它读代码、改文件、跑测试。Flash 在快照里工作。**你审阅并确认后，Flash 才把补丁写入项目。**
 
-![Flash 的对话界面。顶部显示项目和模型，底部可以输入任务。](docs/images/flash.png)
+![Flash 首屏提供 ChatGPT 登录、API Key、本地模型和离线示例。](docs/images/desktop.png)
 
-## 安装与首启
+## macOS 桌面版
 
-在 Flash 源码目录安装。需要 macOS 或 Linux、Git 和 Rust 1.89 及以上版本。
+在 Flash 源码目录运行下列命令。构建需要 Git 和 Rust 1.89 或更高版本。
+
+```sh
+./scripts/install-macos.sh
+open "$HOME/Applications/Flash.app"
+```
+
+1. 点 **使用 ChatGPT 登录**。在系统浏览器中完成 OpenAI 授权，再回到 Flash 选择模型。此方式需要[官方 Codex CLI](https://developers.openai.com/codex/cli/)，无需手填 API Key。也可以选 **API Key 或本地模型**。
+2. 直接输入问题。按 `⌘O` 打开 Git 项目。输入 `@` 引用文件，用 `Tab` 选中。按 `Enter` 发送，按 `Shift+Enter` 换行。
+3. 展开工具记录查看执行结果。点 **改动** 审阅补丁。点 **检查** 确认测试命令。点 **应用到项目** 后核对文件并确认写入。你可以撤销这次写入。
+4. 按 `⌘K` 搜索历史，按 `⌘,` 换模型或退出登录，按 `⌘/` 查看快捷键。
+
+想先看效果，点 **先体验一次离线修复**。Flash 会在临时目录里按固定步骤修复一个分页错误，实际运行 Rust 测试。示例不会读取你的项目。
+
+![离线示例展示首次检查失败、修改一行、再次检查通过。](docs/images/desktop-review.png)
+
+桌面版和交互式终端共用模型设置与项目记录。浏览器登录由[官方 Codex App Server](https://developers.openai.com/codex/app-server/)处理。它将登录凭据保存在 Flash 状态目录下独立的 `openai/` 目录中。Flash 不读取你原有的 Codex 登录文件。普通对话默认在本机以明文保存。发送第一条消息前，点 **本机保存** 可切换到 **临时对话**。项目任务始终记录在本机。
+
+## 终端版与命令行
+
+在 macOS 或 Linux 上安装终端命令。需要 Git 和 Rust 1.89 或更高版本。
 
 ```sh
 cargo install --locked --path .
 flash
 ```
 
-1. 在[首启向导](docs/images/setup.png)里选择 DeepSeek、OpenAI、本地模型或自定义服务。
-2. 按提示输入 API Key 和模型 ID。可以按 `Ctrl+L` 获取模型列表，输入或粘贴名称筛选。也可以手填 ID。自定义服务需要兼容 Chat Completions。地址通常填到 `/v1`。
+在 macOS 上，`flash desktop` 会在当前 Git 项目打开桌面窗口。运行 `flash -C /path/to/repo desktop` 可指定项目。直接输入 `flash` 进入[交互式终端](docs/images/flash.png)。
+
+1. 在[首启向导](docs/images/setup.png)里选择 DeepSeek、OpenAI、本地模型或自定义服务。选择 OpenAI 后，可以用 ChatGPT 登录并选择模型。
+2. 使用 API 时，按提示输入 API Key 和模型 ID。可以按 `Ctrl+L` 获取模型列表，输入或粘贴名称筛选。也可以手填 ID。自定义服务需要兼容 Chat Completions。地址通常填到 `/v1`。
 3. 选择“保存并开始”。首次发送消息时才会请求模型生成回答。按 `/` 查看命令。输入 `/模型` 可以筛选相关命令。
 
 在 Git 项目内启动即可编程。也可以运行 `flash -C /path/to/repo`。在其他目录启动时，Flash 只进行自由对话。输入 `/open 项目路径` 可打开已有的 Git 项目。
 
-**密钥保存在本机。** macOS 默认使用钥匙串。Linux 将手动输入的密钥以明文保存在权限为 `0600` 的文件。选择“仅本次使用”可保留原设置。向导也可以使用服务对应的环境变量。输入 `/model` 重新配置，或在终端运行 `flash setup`。
+**手动输入的 API Key 保存在本机。** macOS 默认使用钥匙串。Linux 将手动输入的密钥以明文保存在权限为 `0600` 的文件。选择“仅本次使用”可保留原设置。向导也可以使用服务对应的环境变量。输入 `/model` 重新配置，或在终端运行 `flash setup`。
 
 ## 让它做一次改动
 

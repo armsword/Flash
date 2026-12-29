@@ -4,8 +4,8 @@
 
 Open a terminal, type `flash` and ask a question. Follow up with “make that
 change and add a test”. Inspect the diff, accept it and return to the same
-conversation. These steps should take one session, with no run IDs to copy
-and no browser, config editor or export command required.
+conversation. These steps should take one session. The user can work
+without copying run IDs, editing a config file or exporting a patch.
 
 1. **First launch.** Choose a provider, enter a model and a masked key if
    needed. Explain where each value goes. Allow a local endpoint with no key.
@@ -24,7 +24,13 @@ and no browser, config editor or export command required.
 
 ## Model and project settings
 
-The presets start with [deepseek-flash](https://api-docs.deepseek.com/)
+Under **OpenAI**, choose **使用 ChatGPT 登录** to sign in with the
+[official Codex CLI](desktop.md#connect-an-openai-account). Finish the
+browser flow and choose a model. Press `Esc` to cancel. The desktop and
+terminal share the selected model and the Flash-specific login. Choose
+**使用 API Key** to use the OpenAI API instead.
+
+The API presets start with [deepseek-flash](https://api-docs.deepseek.com/)
 and [gpt-5.4-mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
 Each is editable. The local preset starts at `http://127.0.0.1:11434/v1`.
 Choose the native tool format for a model that supports tool calls or try

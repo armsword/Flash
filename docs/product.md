@@ -7,13 +7,15 @@ with a question, a patch and evidence. A chat transcript alone cannot answer
 
 ## The first five minutes
 
-1. Type `flash` in a terminal and [choose a model](terminal.md). To try a
-   repair offline, skip setup and use `/demo` inside a Git checkout.
+1. Open [Flash.app](desktop.md) on macOS or type `flash` in a
+   [terminal](terminal.md). Sign in with ChatGPT or choose a provider.
+   To try a repair offline, choose the desktop example or run `/demo`
+   inside a Git checkout in the terminal.
 2. Ask a question and follow up with a coding task in the same conversation.
    Watch tool results arrive. Keep editing your checkout as the agent works.
 3. Review the proposed edits, check output and cost in model requests.
    Jump back to the failed attempt. Compare it with the successful one.
-4. Accept the proposal from the terminal. Keep unrelated changes and the
+4. Accept the proposal in the same window. Keep unrelated changes and the
    Git index intact. Undo only what Flash applied. Refuse stale edits.
 5. Interrupt a second run. Continue from the last recorded result or explore
    a different solution without destroying the first.
@@ -41,8 +43,7 @@ discipline. [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/b
 separates transient generation from committed messages and their tool results.
 Keep that distinction across retries and context limits.
 
-Concentrate on repository work, including a usable terminal experience and
-a local visual review. Leave plugin loading, messaging integrations, remote
+Concentrate on repository work in the desktop and terminal interfaces. Leave plugin loading, messaging integrations, remote
 administration and general desktop automation out of scope.
 
 ## What “100×” would have to mean

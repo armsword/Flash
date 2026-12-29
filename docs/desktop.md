@@ -1,41 +1,128 @@
-# Flash on the desktop
+# Flash on macOS
 
-## What the developer should be able to do
+Flash 0.3.0 opens a native macOS window. The Rust app renders the interface
+in the system WebKit view. The desktop and [terminal](terminal.md) use the
+same project driver, model settings, task logs and patch checks. The desktop
+does not need a local web server. The separate `flash web` command provides
+read-only review in a browser.
 
-1. Open Flash from Finder. Start a conversation or choose a local Git project.
-   Return to a previous task without looking up a run ID.
-2. Select **Sign in with ChatGPT**. Complete the sign-in in the system browser
-   and choose a model returned by the service. Support a separate API key,
-   DeepSeek, a local server and other compatible Chat Completions providers.
-3. Type a question, follow the reply and ask for a change. Stay in the same
-   window to inspect tool output, run a check, compare a patch, accept or undo.
-   Keep the checkout intact when the user rejects a patch.
-4. Return to the terminal with `flash`. Keep existing command syntax and
-   durable project logs. Leave plugins and general desktop automation out of scope.
+## Start
 
-## How the pieces fit
+Build from the checkout with Git and Rust 1.89 or later.
 
-- A macOS application bundle launches Rust on the main thread. A native
-  window hosts the local interface. Load the interface from bundled assets.
-  Keep browser navigation, remote scripts and arbitrary shell access out of it.
-- Use an independent task loop for model I/O, cancellation, snapshots and
-  checks. Reuse the terminal's driver, tools, run store and publication
-  checks. A model response can only propose operations. Only the operator
-  can approve a check command or write a patch.
-- Use the official [Codex App Server](https://developers.openai.com/codex/app-server/)
-  over standard I/O. Let it manage browser sign-in and the callback in a
-  Flash-specific Codex home. Never copy the user's existing Codex credentials.
-  A ChatGPT session stays on that route. It cannot supply API keys to other
-  providers. See [OpenAI authentication](https://developers.openai.com/codex/auth/).
-- Keep project history local. Do not send a conversation to a different service
-  after a switch. Never inject a key, login URL or raw provider event into a
-  transcript. Keep checks explicit and show the exact command before execution.
+```sh
+./scripts/install-macos.sh
+open "$HOME/Applications/Flash.app"
+```
 
-## Acceptance
+The installer signs the local build with an ad hoc signature. It installs
+into `~/Applications` and accepts an absolute destination directory.
+Quit Flash before you install an update. The script checks the old bundle
+identifier and refuses to replace an unrelated app.
 
-Run the login handshake and cancel it in a clean state directory. Exercise
-success, denied access, cancellation and logout against a test transport.
-An actual account owner must finish browser sign-in. Test the installed app
-with keyboard input, long messages, project switching, an interrupted task,
-diff review, conflict handling, acceptance, undo and restart. Run the terminal
-regressions as well.
+To add the terminal command, run `cargo install --locked --path .`. Launch
+`flash desktop` from a Git checkout or use `flash -C /path/to/repo desktop`.
+Closing this window returns control to the shell. If you opened Flash in
+Finder, the Dock icon can reopen the window. Press `⌘Q` to quit.
+
+![First launch in a clean profile](images/desktop.png)
+
+## Connect an OpenAI account
+
+1. Install the [official Codex CLI](https://developers.openai.com/codex/cli/)
+   if needed. Check `codex --version`. Flash looks in the user bin directories,
+   Homebrew paths, standard app locations and absolute directories in `PATH`.
+   Finder does not load your shell profile. If you keep Codex in a custom
+   directory, try `flash desktop` from a terminal that can run `codex`.
+2. Select **使用 ChatGPT 登录**. Use your default browser to authorize
+   access. Flash does not ask for your password or an API key.
+3. Return to Flash. Select a model from the account list. A valid existing
+   Flash login goes straight to the list. Access depends on your account.
+4. Press `⌘,` to change the model or select **退出 ChatGPT 登录**. To change
+   accounts, sign out of Flash first. You can cancel while waiting for
+   approval. A login attempt times out after five minutes.
+
+Flash runs the [Codex App Server](https://developers.openai.com/codex/app-server/)
+over standard input and output. Codex handles [authentication](https://developers.openai.com/codex/auth/)
+and the browser callback. Flash gives the process a separate `CODEX_HOME`
+under `openai/` in the Flash state directory. Codex keeps credentials in
+a file in that private directory. Flash does not import an existing Codex
+login or send the ChatGPT session as an API key to another service.
+
+For API access, choose **API Key 或本地模型**. Select a provider, enter
+the endpoint when applicable, then fetch the model list or enter a model ID.
+The service must support Chat Completions. A keyless local service is
+supported. Use JSON Schema mode if required by your server. Flash stores a
+new API key in macOS Keychain unless you select **新密钥仅本次使用**.
+
+## Work in a project
+
+- Ask a question without a project to chat without file tools. Click
+  **本机保存** before the first message to start a temporary chat.
+- Press `⌘O` to choose a Git folder. Type `@`, filter the files, and press
+  `Tab` to insert a path. Choose **只读** to ask about the code. Choose
+  **编程** for a patch. Use the terminal icon to set a check for the next task.
+- Expand a tool entry to read its output. Open **改动** to inspect the diff.
+  **检查** lets you test the proposed revision before you accept it.
+  **A check can run generated code with your OS permissions.** It runs in a
+  temporary copy and can access the network and files outside that copy.
+  Inspect the exact command before you approve it.
+- Select **应用到项目** and confirm the files. If a target changed after
+  review, Flash rejects the stale write. **撤销改动** also checks for conflicts.
+- Press `Esc` to stop. Open the task again with `⌘K` to continue. A check
+  whose result was lost requires explicit approval to run again.
+
+To try the flow without a model, choose **先体验一次离线修复**. Flash creates
+a separate temporary Rust project. You approve the displayed test command.
+The actions are scripted. The check runs twice and the diff is real.
+
+![Offline repair with the test history and a single-line change](images/desktop-review.png)
+
+| Control | Action |
+| --- | --- |
+| `⌘/` | Show quick start and shortcuts |
+| `⌘N` | Start a conversation |
+| `⌘O` | Choose a Git project |
+| `⌘K` | Search the current history |
+| `⌘B` | Toggle the sidebar |
+| `⌘,` | Open model and account settings |
+| `Enter`, `Shift+Enter` | Send, insert a line break |
+| `Esc` | Close a picker or dialog, or stop a running task |
+
+The sun control selects light, dark or system appearance. Flash remembers
+the setting and sidebar visibility on restart.
+
+## Local data
+
+The state directory defaults to `~/.local/state/flash`. An explicit
+`FLASH_HOME` takes priority over `$XDG_STATE_HOME/flash`. Keep it outside
+your projects. Both interfaces must use the same directory to share settings.
+
+- `settings/model.json` holds the active model configuration.
+  `settings/desktop.json` records recent projects and appearance.
+- Normal desktop conversations are plain text logs in `chats/`. Temporary
+  chat skips this log. The provider still receives your messages.
+- Project tasks keep local journals, check results and source snapshots.
+  Files, instructions and tool results can reach the selected model.
+  Opening a saved task alone does not make a model request.
+- With ChatGPT, Flash starts ephemeral model turns in a temporary directory
+  and asks for read-only operation. For project work the model returns a
+  structured decision. Flash executes its own snapshot tools. Only the user
+  can authorize a check command or publish a patch.
+
+## Verification
+
+Run `cargo test --locked` on macOS with loopback sockets available.
+The default tests use simulated services. To run additional checks, use
+
+```sh
+cargo test --locked --lib official_login_handshake -- --ignored
+cargo test --locked --lib official_app_server_turn -- --ignored
+cargo test --locked --bin flash desktop_previews -- --ignored
+```
+
+The first two checks need Codex CLI. They cover login start and cancellation
+in an empty account directory and a turn against a local Responses fixture.
+They do not authorize a real account. The last command writes isolated view
+fixtures under `target/desktop-qa/`. The images here show the bundled interface
+rendered from those fixtures. The macOS title bar controls are outside that view.

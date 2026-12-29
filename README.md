@@ -1,15 +1,37 @@
 # Flash
 
-[中文指南](README.zh-CN.md) · [Terminal](docs/terminal.md) · [Product decisions](docs/product.md) · [Design](docs/design.md) · [Measurements](docs/measurements.md)
+[中文指南](README.zh-CN.md) · [Desktop](docs/desktop.md) · [Terminal](docs/terminal.md) · [Product decisions](docs/product.md) · [Design](docs/design.md) · [Measurements](docs/measurements.md)
 
-Flash is a terminal coding agent written in Rust. Type `flash`, ask about
-your code and give it a task. It edits a snapshot of your working files,
-including uncommitted changes. **You review and accept a patch before Flash
-writes it to your checkout.**
+Flash is a Rust coding agent for the desktop and terminal. Ask a question
+or open a Git project and give it a task. It edits a snapshot of your working
+files, including uncommitted changes. **You review and accept a patch before
+Flash writes it to your checkout.** The interface is in Chinese.
 
-![Flash in a terminal with a project, model, suggested task and message editor](docs/images/flash.png)
+![Flash on macOS with ChatGPT sign-in, API or local model setup and an offline example](docs/images/desktop.png)
 
-## Install and start
+## macOS app
+
+From the Flash checkout, use Git and Rust 1.89 or later.
+
+```sh
+./scripts/install-macos.sh
+open "$HOME/Applications/Flash.app"
+```
+
+Choose **使用 ChatGPT 登录** to sign in with OpenAI in your browser. Return
+to Flash and pick a model. This path uses the [official Codex CLI](https://developers.openai.com/codex/cli/).
+You can also use an API key or a local service. To try a repair without an
+account, select **先体验一次离线修复**. The example uses scripted decisions
+and runs real Rust tests in a temporary directory.
+
+Press `⌘O` to open a Git project. Type `@` to choose a file. Inspect the patch,
+confirm a check command and decide whether to apply the changes. Use `⌘K`
+to find previous sessions, `⌘,` for model settings and `⌘/` for help.
+See the [desktop guide](docs/desktop.md) for account storage and controls.
+
+![A failed test, a one-line fix and a passing check in the offline example](docs/images/desktop-review.png)
+
+## Terminal and command line
 
 Use Git and Rust 1.89 or later on macOS or Linux. From the Flash checkout, run
 
@@ -18,9 +40,16 @@ cargo install --locked --path .
 flash
 ```
 
+Use `flash` for the [interactive terminal](docs/images/flash.png). On macOS,
+`flash desktop` opens a desktop window in your current project. You can also
+use `flash -C /path/to/repo desktop`. Both interfaces share model settings
+and project history.
+
 1. Choose DeepSeek, OpenAI, a local model or a custom service in the
-   [first launch wizard](docs/images/setup.png). The interface is in Chinese.
-2. Enter the key if required. Enter a model ID, or press `Ctrl+L` to fetch
+   [first launch wizard](docs/images/setup.png). Under OpenAI, you can
+   sign in with ChatGPT and choose a model.
+2. For an API connection, enter the key if required. Enter a model ID
+   or press `Ctrl+L` to fetch
    the list and paste a name to filter it. Use a Chat Completions endpoint.
    For most custom services the base URL ends in `/v1`.
 3. Select **保存并开始** to save and start. Flash requests a completion when
