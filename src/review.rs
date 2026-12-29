@@ -70,7 +70,10 @@ impl Summary {
             paused: state.paused.map(str::to_owned),
             base: spec.base.clone(),
             tree: state.tree.into(),
-            answer: state.reply.filter(|_| state.done).map(|r| r.text.clone()),
+            answer: state
+                .reply
+                .filter(|r| state.done && r.calls.is_empty())
+                .map(|r| r.text.clone()),
             plan: state.plan.map(str::to_owned),
         })
     }

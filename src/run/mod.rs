@@ -42,6 +42,8 @@ pub struct Spec {
     pub parent: Option<Parent>,
     pub check: Option<String>,
     pub check_secs: u64,
+    #[serde(default)]
+    pub stop_on_pass: bool,
     pub max_requests: usize,
     pub context_bytes: usize,
 }
@@ -77,6 +79,10 @@ impl Spec {
                 "invalid check"
             );
         }
+        ensure!(
+            !self.stop_on_pass || (self.mode == Mode::Propose && self.check.is_some()),
+            "stop-on-pass needs a coding task with a check"
+        );
         if self.mode == Mode::Verify {
             ensure!(self.check.is_some(), "verification needs a check command");
         }
@@ -324,6 +330,16 @@ impl<'a> State<'a> {
             if let Some(call) = reply.calls.get(self.answered) {
                 return Action::Tool(call);
             }
+            // Finish the whole batch before checking its combined edits. A
+            // passing check on an inherited tree cannot settle a new task.
+            if self.spec.stop_on_pass && self.tree != self.spec.start && self.tree != self.spec.base
+            {
+                match self.last_check {
+                    None => return Action::Verify,
+                    Some(check) if check.passed() => return Action::Finish,
+                    _ => {}
+                }
+            }
             if reply.calls.is_empty() {
                 return match (self.spec.check.as_ref(), self.last_check) {
                     (Some(_), None) => Action::Verify,
@@ -388,6 +404,7 @@ pub(super) fn fixture() -> Spec {
         parent: None,
         check: Some("true".into()),
         check_secs: 5,
+        stop_on_pass: false,
         max_requests: 4,
         context_bytes: 32768,
     }

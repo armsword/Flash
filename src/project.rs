@@ -162,6 +162,7 @@ impl Project {
         );
         let mut spec = state.spec.clone();
         spec.mode = Mode::Verify;
+        spec.stop_on_pass = false;
         spec.start = state.tree.into();
         spec.check = command.or(spec.check);
         spec.parent = Some(Parent {

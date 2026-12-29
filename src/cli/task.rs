@@ -50,6 +50,7 @@ impl Task {
         mode: Mode,
         check: Option<String>,
         timeout: u64,
+        stop_on_pass: bool,
     ) -> Result<(Spec, Chat)> {
         let default = if env::var_os("DEEPSEEK_API_KEY").is_some()
             && env::var_os("OPENAI_API_KEY").is_none()
@@ -69,6 +70,7 @@ impl Task {
             goal: goal(self.goal)?,
             check,
             check_secs: timeout,
+            stop_on_pass,
             max_requests: self.max_requests,
             context_bytes: self.context_kib.saturating_mul(1024),
             base: String::new(),

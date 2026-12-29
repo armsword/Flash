@@ -44,6 +44,9 @@ enum Command {
         /// Limit each check in seconds
         #[arg(long, default_value_t = 120)]
         check_timeout: u64,
+        /// Check each edited batch and stop at the first passing proposal
+        #[arg(long, requires = "check")]
+        stop_on_pass: bool,
     },
     /// Inspect the repository with read-only tools
     Ask(task::Task),
@@ -170,13 +173,15 @@ pub async fn run() -> Result<u8> {
             task,
             check,
             check_timeout,
+            stop_on_pass,
         } => {
-            let (spec, model) = task.prepare(&project, Mode::Propose, check, check_timeout)?;
+            let (spec, model) =
+                task.prepare(&project, Mode::Propose, check, check_timeout, stop_on_pass)?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.json).await;
         }
         Command::Ask(task) => {
-            let (spec, model) = task.prepare(&project, Mode::Ask, None, 120)?;
+            let (spec, model) = task.prepare(&project, Mode::Ask, None, 120, false)?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.json).await;
         }

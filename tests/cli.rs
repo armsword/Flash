@@ -494,3 +494,58 @@ fn loopback_verify_works_after_the_provider_is_gone() {
     f.run(&["apply", verified["id"].as_str().unwrap()]);
     assert_eq!(fs::read(f.root.path().join("feature")).unwrap(), b"ready");
 }
+
+#[test]
+fn loopback_stop_on_pass_verifies_whole_batches_without_a_final_model_call() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("a", "create", json!({"path":"a","content":"ok"})),
+                ("b", "create", json!({"path":"b","content":"bad"})),
+            ],
+        ),
+        response(
+            "",
+            &[("fix", "edit", json!({"path":"b","old":"bad","new":"ok"}))],
+        ),
+    ]);
+    let s = f.json(&[
+        "run",
+        "repair",
+        "--base-url",
+        &url,
+        "--model",
+        "fixture",
+        "--max-requests",
+        "2",
+        "--check",
+        "test -s a && test \"$(cat b)\" = ok || { echo repair-b; exit 1; }",
+        "--stop-on-pass",
+    ]);
+    assert_eq!(s["status"], "verified");
+    assert_eq!(s["requests"], 2);
+    assert_eq!(s["tools"], 3);
+    assert!(s["answer"].is_null());
+    let requests = server.join().unwrap();
+    let messages = requests[1]["messages"].as_array().unwrap();
+    assert!(
+        messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("repair-b")
+    );
+    let review = f.json(&["show"]);
+    assert_eq!(review["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        review["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["kind"] == "check")
+            .count(),
+        2
+    );
+}
