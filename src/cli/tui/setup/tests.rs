@@ -141,6 +141,7 @@ fn managed_reasoning_choices_preserve_filter_and_preselect_saved_effort() -> Res
     assert!(matches!(s.input(key(K::Enter))?, Action::Wait));
     let compact = screen(&s, 40, 14).replace(' ', "");
     assert!(compact.contains("推理强度") && compact.contains("›极高") && compact.contains("Ultra"));
+    assert!(compact.contains("可自动委派子任务"));
     s.input(Event::Paste("small".into()))?;
     s.input(key(K::Esc))?;
     assert_eq!(s.models.as_ref().unwrap().query, "larg");

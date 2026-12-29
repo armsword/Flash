@@ -55,6 +55,11 @@ pub fn effort_label(effort: &codex::ReasoningEffort) -> &str {
     }
 }
 
+/// Ultra is a delegation mode. Its underlying model effort is client-specific.
+pub fn effort_note(effort: &codex::ReasoningEffort) -> Option<&'static str> {
+    (effort.as_str() == "ultra").then_some("可自动委派子任务")
+}
+
 /// The first row always follows the service default, even when it changes.
 pub fn effort_index(model: &codex::ModelOption, current: Option<&Profile>) -> usize {
     current

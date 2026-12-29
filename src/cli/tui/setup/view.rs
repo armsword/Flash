@@ -1,5 +1,8 @@
 use super::{Field, Form, OpenAi, PROVIDERS, Setup, profile};
-use crate::cli::{providers::effort_label, tui::style::*};
+use crate::cli::{
+    providers::{effort_label, effort_note},
+    tui::style::*,
+};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -62,7 +65,12 @@ impl Setup<'_> {
                             |e| format!("模型默认  ·  当前为{}", effort_label(e)),
                         )
                     } else {
-                        effort_label(&model.efforts[i - 1]).to_owned()
+                        let effort = &model.efforts[i - 1];
+                        let label = effort_label(effort);
+                        match effort_note(effort) {
+                            Some(note) => format!("{label}  ·  {note}"),
+                            None => label.to_owned(),
+                        }
                     };
                     if i == index {
                         fill(f, Rect::new(x, y, w, 1), ACTIVE);

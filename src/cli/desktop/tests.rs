@@ -44,6 +44,8 @@ fn effort_selection_is_bound_to_a_model_and_only_committed_after_confirmation() 
     let modal = part(&app, "modal");
     assert!(modal.contains("极高") && modal.contains("Max") && modal.contains("Ultra"));
     assert!(modal.contains("当前为中"));
+    assert!(modal.contains("可自动委派子任务"));
+    assert_eq!(modal.matches(r#"class="bars""#).count(), 5);
     assert!(Profile::load(home.path())?.is_none());
     app.request(Request::BackToModels)?;
     app.request(Request::Select("sample-mini".into()))?;
