@@ -6,7 +6,7 @@ use crate::{
     check::Check,
     journal::{Journal, Record},
     model::{Config, Response, Usage},
-    tools::{Call, Policy},
+    tools::{Call, Focus, Policy},
     workspace::Scope,
 };
 use anyhow::{Context, Result, ensure};
@@ -46,6 +46,8 @@ pub struct Spec {
     pub skipped: usize,
     #[serde(default)]
     pub scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Focus>,
     pub parent: Option<Parent>,
     pub check: Option<String>,
     pub check_secs: u64,
@@ -60,6 +62,7 @@ pub struct Spec {
 impl Spec {
     pub fn policy(&self) -> Policy {
         Policy {
+            focused: self.focus.is_some(),
             read_only: self.mode == Mode::Ask,
             stop_on_pass: self.stop_on_pass,
             check: self.check.is_some(),
@@ -68,6 +71,16 @@ impl Spec {
 
     pub fn validate(&self) -> Result<()> {
         self.scope.validate()?;
+        if let Some(focus) = &self.focus {
+            focus.validate()?;
+            ensure!(
+                matches!(self.mode, Mode::Ask | Mode::Propose)
+                    && self.parent.is_none()
+                    && self.start == self.base,
+                "only a new task can select source"
+            );
+            ensure!(!self.scope.excludes(&focus.path), "focus path is excluded");
+        }
         ensure!(
             !self.goal.trim().is_empty() && self.goal.len() <= 16_384,
             "goal must be 1..16384 bytes"
@@ -239,6 +252,7 @@ impl<'a> State<'a> {
             }
             Event::RequestFailed { .. } => {}
             Event::Assistant { reply, .. } => {
+                self.inspected |= self.spec.focus.is_some();
                 self.reply = Some(reply);
                 self.answered = 0;
                 if let Some(usage) = &reply.usage {
@@ -447,6 +461,7 @@ pub(super) fn fixture() -> Spec {
         start: "tree-1".into(),
         skipped: 0,
         scope: Default::default(),
+        focus: None,
         parent: None,
         check: Some("true".into()),
         check_secs: 5,

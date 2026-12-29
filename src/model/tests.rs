@@ -141,6 +141,7 @@ async fn real_http_boundary_and_status_classification() -> Result<()> {
         }
     });
     let policy = Policy {
+        focused: false,
         read_only: true,
         stop_on_pass: false,
         check: false,

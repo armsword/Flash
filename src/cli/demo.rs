@@ -44,6 +44,7 @@ pub fn spec(store: &Store) -> Result<Spec> {
         base,
         skipped: 0,
         scope: Default::default(),
+        focus: None,
         parent: None,
         check: Some(CHECK.into()),
         check_secs: 30,

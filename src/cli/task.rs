@@ -107,6 +107,7 @@ impl Task {
             base: String::new(),
             start: String::new(),
             skipped: 0,
+            focus: None,
             scope: Scope {
                 exclude: self.exclude,
                 allow_write: coding.allow_write,

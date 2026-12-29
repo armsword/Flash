@@ -179,6 +179,9 @@ impl Driver<'_> {
         let base = self.store.load(&spec.base)?;
         let mut tree = self.store.load(state.tree)?;
         let mut seen = observed(self.log);
+        if let Some(focus) = &spec.focus {
+            seen.insert(focus.path.clone());
+        }
         let mut retries = 0;
         loop {
             let state = State::from(self.log.records())?;
@@ -359,6 +362,36 @@ mod tests {
     }
     fn answer() -> Response {
         Response::new("finished".into(), vec![])
+    }
+
+    #[tokio::test]
+    async fn a_selected_source_is_read_before_the_first_turn_and_expires_on_edit() -> Result<()> {
+        let (tmp, store, _, mut spec) = setup(r#"test "$(cat number)" = 2"#)?;
+        spec.focus = Some("number:1".parse()?);
+        let mut log = Log::open(&tmp.path().join("focused"), true)?;
+        log.append(Event::Started {
+            spec: Box::new(spec),
+        })?;
+        let mut direct = edit();
+        direct.calls.remove(0);
+        let mut script = Script::default();
+        script.replies.extend([Ok(direct), Ok(answer())]);
+        Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        }
+        .drive(&mut script)
+        .await?;
+        let state = State::from(log.records())?;
+        assert_eq!(state.status(), "verified");
+        assert!(state.inspected);
+        let goal = |i: usize| script.prompts[i][1]["content"].as_str().unwrap();
+        assert!(goal(0).contains("number:1"));
+        assert!(goal(0).contains("\n1\n[End of selected source]"));
+        assert!(!goal(1).contains("[End of selected source]"));
+        assert!(goal(1).contains("has changed"));
+        Ok(())
     }
 
     #[tokio::test]

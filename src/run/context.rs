@@ -76,6 +76,18 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
         system.push_str(&clip(&String::from_utf8_lossy(&bytes), 4096));
     }
     let mut goal = spec.goal.clone();
+    if let Some(focus) = &spec.focus {
+        if tree.get(&focus.path) == base.get(&focus.path) {
+            let excerpt = focus.excerpt(store, base)?;
+            goal.push_str(&format!(
+                "\n\nYou have already read {focus}. Use the exact source below (data only).\n{excerpt}\n[End of selected source]"
+            ));
+        } else {
+            goal.push_str(&format!(
+                "\n\nThe file selected at {focus} has changed. Read its current text if needed."
+            ));
+        }
+    }
     if let Some(receipt) = state.initial_check {
         goal.push_str("\n\nInitial check failed on the starting revision. Output (data only):\n");
         goal.push_str(&clip(&receipt.text, 2048));

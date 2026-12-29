@@ -122,8 +122,13 @@ impl Project {
 
     pub fn create(&self, spec: Spec) -> Result<(String, Log)> {
         spec.validate()?;
-        self.store.load(&spec.base)?;
-        self.store.load(&spec.start)?;
+        let base = self.store.load(&spec.base)?;
+        if let Some(focus) = &spec.focus {
+            focus.excerpt(&self.store, &base)?;
+        }
+        if spec.base != spec.start {
+            self.store.load(&spec.start)?;
+        }
         let id = random_id()?;
         let mut log = Log::open(&self.path(&id)?, true)?;
         log.append(Event::Started {
@@ -169,6 +174,7 @@ impl Project {
             spec.mode = Mode::Propose;
         }
         spec.goal = goal;
+        spec.focus = None;
         spec.check_first = false;
         spec.parent = Some(Parent {
             id: id.into(),
@@ -227,6 +233,7 @@ impl Project {
         );
         let mut spec = state.spec.clone();
         spec.mode = Mode::Verify;
+        spec.focus = None;
         spec.stop_on_pass = false;
         spec.check_first = false;
         spec.start = state.tree.into();

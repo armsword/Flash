@@ -10,7 +10,7 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         "Return exactly ONE JSON object. Inspect the repository before answering. Each key is an action. Wait for its result before deciding what to do next.\n",
     );
     let mut variants = vec![];
-    let first = !messages.iter().any(|m| m["role"] == "tool");
+    let first = !policy.focused && !messages.iter().any(|m| m["role"] == "tool");
     let last = messages
         .iter()
         .rev()
@@ -175,6 +175,7 @@ mod tests {
     #[test]
     fn a_plan_requires_progress_before_another_update() -> Result<()> {
         let policy = Policy {
+            focused: false,
             read_only: false,
             check: true,
             stop_on_pass: true,
@@ -201,6 +202,7 @@ mod tests {
     #[test]
     fn explicit_json_decisions_use_the_normal_policy() -> Result<()> {
         let policy = Policy {
+            focused: false,
             read_only: true,
             stop_on_pass: false,
             check: false,
