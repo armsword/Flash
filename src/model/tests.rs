@@ -1,0 +1,164 @@
+use super::{wire::Decoder, *};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    thread,
+};
+
+fn config(base: &str) -> Config {
+    Config {
+        base_url: base.into(),
+        model: "fixture".into(),
+    }
+}
+
+#[test]
+fn endpoint_limits() {
+    for base in [
+        "http://remote.example",
+        "https://secret@example.com",
+        "https://example.com/?token=x",
+        "file:///tmp",
+    ] {
+        assert!(config(base).endpoint().is_err());
+    }
+    assert_eq!(
+        config("http://127.0.0.1:9090/v1/")
+            .endpoint()
+            .unwrap()
+            .as_str(),
+        "http://127.0.0.1:9090/v1/chat/completions"
+    );
+}
+
+fn stream() -> String {
+    let frames = [
+        json!({"choices":[{"delta":{"reasoning_content":"private-state","content":"看一下。"}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[
+            {"id":"a","index":0,"function":{"name":"read","arguments":"{\"pa"}},
+            {"id":"b","index":1,"function":{"name":"list","arguments":"{"}}
+        ]}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[
+            {"index":1,"function":{"arguments":"}"}},
+            {"index":0,"function":{"arguments":"th\":\"🧪\"}"}}
+        ]},"finish_reason":"tool_calls"}]}),
+        json!({"choices":[],"usage":{"prompt_tokens":83,"completion_tokens":22,"prompt_cache_hit_tokens":8}}),
+    ];
+    let mut s = String::from(": heartbeat\r\n\r\n");
+    for frame in frames {
+        s.push_str(&format!("data: {frame}\r\n\r\n"));
+    }
+    s.push_str("data:[DONE]\n\n");
+    s
+}
+
+#[test]
+fn arbitrary_chunking_and_interleaved_tool_arguments() -> Result<()> {
+    let bytes = stream();
+    for size in [1, 2, 3, 9, 20, bytes.len()] {
+        let mut decoder = Decoder::default();
+        let mut shown = String::new();
+        for chunk in bytes.as_bytes().chunks(size) {
+            decoder.push(chunk, &mut |s| shown.push_str(s))?;
+        }
+        let response = decoder.finish(true)?;
+        assert_eq!(shown, "看一下。");
+        assert_eq!(response.calls[0].arguments, r#"{"path":"🧪"}"#);
+        assert_eq!(response.calls[1].arguments, "{}");
+        assert_eq!(response.message()["reasoning_content"], "private-state");
+        assert_eq!(response.usage.unwrap().cached_tokens, 8);
+    }
+    Ok(())
+}
+
+#[test]
+fn partial_frames_are_never_actions() -> Result<()> {
+    let mut decoder = Decoder::default();
+    decoder.push(
+        stream().split("data:[DONE]").next().unwrap().as_bytes(),
+        &mut |_| {},
+    )?;
+    assert!(decoder.finish(true).err().unwrap().is::<Transient>());
+    for (reason, args) in [
+        ("length", "{}"),
+        ("tool_calls", "{"),
+        ("content_filter", "{}"),
+    ] {
+        let mut decoder = Decoder::default();
+        let body = json!({"choices":[{"message":{"tool_calls":[
+            {"id":"one","function":{"name":"check","arguments":"{}"}},
+            {"id":"two","function":{"name":"list","arguments":args}}
+        ]},"finish_reason":reason}]});
+        decoder.json(&serde_json::to_vec(&body)?, &mut |_| {})?;
+        assert!(decoder.finish(false).is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn real_http_boundary_and_status_classification() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/v1", listener.local_addr()?);
+    let server = thread::spawn(move || {
+        for (status, kind, reply) in [
+            ("429 Too Many Requests", "application/json", String::new()),
+            (
+                "401 Unauthorized",
+                "application/json",
+                "key-must-never-appear".into(),
+            ),
+            ("200 OK", "text/event-stream", stream()),
+            (
+                "200 OK",
+                "application/json",
+                json!({"choices":[{"message":{"content":"done"},"finish_reason":"stop"}]})
+                    .to_string(),
+            ),
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = BufReader::new(&socket);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") {
+                assert!(request.read_line(&mut header).unwrap() > 0);
+            }
+            assert!(header.starts_with("POST /v1/chat/completions HTTP/1.1"));
+            assert!(header.contains("Bearer fixture-secret"));
+            let n = header
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut buf = vec![0; n];
+            request.read_exact(&mut buf).unwrap();
+            let data: Value = serde_json::from_slice(&buf).unwrap();
+            assert_eq!(data["model"], "fixture");
+            assert_eq!(data["tools"].as_array().unwrap().len(), 4);
+            write!(socket,"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
+        }
+    });
+    let policy = Policy {
+        read_only: true,
+        check: false,
+    };
+    let mut model = Chat::new(config(&base), Some("fixture-secret".into()))?;
+    let transient = model
+        .complete(&[], policy, &mut |_| {})
+        .await
+        .err()
+        .unwrap();
+    assert!(transient.is::<Transient>());
+    let fatal = model
+        .complete(&[], policy, &mut |_| {})
+        .await
+        .err()
+        .unwrap();
+    assert!(!fatal.is::<Transient>() && !fatal.to_string().contains("key-must"));
+    assert_eq!(
+        model.complete(&[], policy, &mut |_| {}).await?.calls.len(),
+        2
+    );
+    assert_eq!(model.complete(&[], policy, &mut |_| {}).await?.text, "done");
+    server.join().unwrap();
+    Ok(())
+}

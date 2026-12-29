@@ -1,0 +1,184 @@
+//! The model boundary is a complete assistant message. Partial text is for
+//! display only. No credentials or network clients are serialized.
+mod wire;
+use crate::tools::{Call, Policy, definitions};
+use anyhow::{Context, Result, bail, ensure};
+use reqwest::{Client, Url, redirect};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{fmt, time::Duration};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Config {
+    pub base_url: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Usage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub cached_tokens: u64,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Response {
+    pub text: String,
+    pub calls: Vec<Call>,
+    pub usage: Option<Usage>,
+    // Opaque provider state needed for multi-turn tool use. Never include
+    // this field in review data, progress, diagnostic messages, or Debug.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    continuation: String,
+}
+
+impl Response {
+    pub fn new(text: String, calls: Vec<Call>) -> Self {
+        Self {
+            text,
+            calls,
+            ..Self::default()
+        }
+    }
+
+    pub fn message(&self) -> Value {
+        let mut msg = json!({"role":"assistant","content":self.text});
+        if !self.calls.is_empty() {
+            msg["tool_calls"]=Value::Array(self.calls.iter().map(|call|json!({
+                "id":call.id,"type":"function","function":{"name":call.name,"arguments":call.arguments}
+            })).collect());
+        }
+        if !self.continuation.is_empty() {
+            msg["reasoning_content"] = json!(self.continuation);
+        }
+        msg
+    }
+}
+
+pub trait Model {
+    fn complete(
+        &mut self,
+        messages: &[Value],
+        policy: Policy,
+        delta: &mut dyn FnMut(&str),
+    ) -> impl Future<Output = Result<Response>>;
+}
+
+#[derive(Debug)]
+pub struct Transient(pub String);
+impl fmt::Display for Transient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Transient {}
+
+pub struct Chat {
+    client: Client,
+    config: Config,
+    url: Url,
+    key: Option<String>,
+}
+
+impl Config {
+    pub fn endpoint(&self) -> Result<Url> {
+        ensure!(!self.model.trim().is_empty(), "model is required");
+        let mut url = Url::parse(&self.base_url).context("invalid model base URL")?;
+        ensure!(
+            url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "keep credentials, query and fragment out of the base URL"
+        );
+        let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+        ensure!(
+            url.scheme() == "https" || (url.scheme() == "http" && local),
+            "use HTTPS or a loopback HTTP endpoint"
+        );
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("invalid endpoint"))?
+            .pop_if_empty()
+            .push("chat")
+            .push("completions");
+        Ok(url)
+    }
+}
+
+impl Chat {
+    pub fn new(config: Config, key: Option<String>) -> Result<Self> {
+        let url = config.endpoint()?;
+        let client = Client::builder()
+            .redirect(redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(300))
+            .retry(reqwest::retry::never())
+            .build()?;
+        Ok(Self {
+            client,
+            config,
+            url,
+            key,
+        })
+    }
+}
+
+fn network(err: reqwest::Error) -> anyhow::Error {
+    if err.is_timeout() || err.is_connect() || err.is_body() || err.is_request() {
+        Transient(format!("model connection failed: {}", err.without_url())).into()
+    } else {
+        err.without_url().into()
+    }
+}
+
+impl Model for Chat {
+    async fn complete(
+        &mut self,
+        messages: &[Value],
+        policy: Policy,
+        delta: &mut dyn FnMut(&str),
+    ) -> Result<Response> {
+        let body = json!({"model":self.config.model,"stream":true,
+            "stream_options":{"include_usage":true},"messages":messages,"tools":definitions(policy)});
+        let mut request = self.client.post(self.url.clone()).json(&body);
+        if let Some(token) = &self.key {
+            request = request.bearer_auth(token);
+        }
+        let mut reply = request.send().await.map_err(network)?;
+        let status = reply.status();
+        if !status.is_success() {
+            let msg = format!("model returned HTTP {status}");
+            if matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504) {
+                return Err(Transient(msg).into());
+            }
+            bail!("{msg}; check the endpoint, model and credentials")
+        }
+        let is_stream = reply
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.starts_with("text/event-stream"));
+        let mut wire = wire::Decoder::default();
+        let mut total = 0;
+        let mut json = vec![];
+        while let Some(chunk) = reply.chunk().await.map_err(network)? {
+            total += chunk.len();
+            ensure!(total <= 4 * 1024 * 1024, "model response exceeds 4 MiB");
+            if is_stream {
+                wire.push(&chunk, delta)?;
+                if wire.done {
+                    break;
+                }
+            } else {
+                json.extend_from_slice(&chunk);
+            }
+        }
+        if !is_stream {
+            wire.json(&json, delta)?;
+        }
+        wire.finish(is_stream)
+    }
+}
+
+#[cfg(test)]
+mod tests;
