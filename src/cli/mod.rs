@@ -255,7 +255,7 @@ pub async fn run() -> Result<u8> {
     if matches!(cli.command, Some(Command::Desktop))
         || (cli.command.is_none() && desktop::in_app_bundle())
     {
-        return desktop::start(home()?);
+        return desktop::start(home()?, cli.command.map(|_| cli.directory));
     }
     let Some(command) = cli.command else {
         if !io::stdin().is_terminal()

@@ -1,4 +1,4 @@
-use super::{Desktop, Message, Sheet};
+use super::{Desktop, Message, Sheet, library::name};
 use flash::profile::Auth;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
@@ -6,6 +6,12 @@ use serde_json::json;
 
 fn icon(name: &str) -> Markup {
     let path = match name {
+        "folder" => {
+            "M5 5h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 10h18"
+        }
+        "open" => "M3 17V6a2 2 0 0 1 2-2h5l2 2h6a2 2 0 0 1 2 2M3 19l3-9h16l-3 9H3Z",
+        "search" => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
+        "eye" => "M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
         "panel" => {
             "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M9 4v16"
         }
@@ -140,6 +146,16 @@ fn row(msg: &Message) -> Markup {
     }
 }
 
+fn age(updated: u64) -> String {
+    let seconds = flash::journal::now_ms().saturating_sub(updated) / 1000;
+    match seconds {
+        0..60 => "刚刚".into(),
+        60..3600 => format!("{} 分钟前", seconds / 60),
+        3600..86400 => format!("{} 小时前", seconds / 3600),
+        _ => format!("{} 天前", seconds / 86400),
+    }
+}
+
 fn login() -> Markup {
     html! {button.primary data-do="login" {"使用 ChatGPT 登录" (icon("arrow"))}}
 }
@@ -165,9 +181,36 @@ impl Desktop {
         html! {
             .brand { (bolt()) "Flash" }
             button.item data-do="new" {(icon("new")) "新对话" kbd {"⌘ N"}}
-            .group { "当前会话" }
+            button.item data-do="open" {(icon("open")) "打开项目" kbd {"⌘ O"}}
+            @if self.library.project.is_some() {
+                button.item data-do="search" {(icon("search")) "搜索会话" kbd {"⌘ K"}}
+            }
             .threads {
-                button.item.current data-do="focus" {(icon("chat")) span.cut {(self.title())}}
+                @if !self.library.recent.is_empty() {
+                    .group {"项目"}
+                    @for (index, path) in self.library.recent.iter().enumerate() {
+                        @let active = self.library.project.as_ref().is_some_and(|p|p.root == *path);
+                        .project.current[active] {
+                            button.item data-do=(if active {"focus"} else {"recent"}) data-value=(index) title=(path.display()) {
+                                (icon("folder")) span.cut {(name(path))}
+                            }
+                            @if active {(control("leave","close","关闭项目，返回普通对话"))}
+                        }
+                    }
+                }
+                @if self.library.project.is_some() {
+                    .group {"最近会话"}
+                    @for entry in self.library.entries.iter().take(24) {
+                        button.item.current[self.library.latest.as_ref().is_some_and(|r|r.id==entry.id)] data-do="restore" data-value=(entry.id) title=(entry.label) {
+                            (icon("chat")) span.cut {(entry.label)}
+                            @if matches!(entry.status,"paused"|"open"|"check_pending") { i.dot title="已暂停" {} }
+                        }
+                    }
+                    @if self.library.entries.is_empty() { .empty-list {"项目中的任务会保存在这里"} }
+                } @else if !self.messages.is_empty() {
+                    .group {"当前会话"}
+                    button.item.current data-do="focus" {(icon("chat")) span.cut {(self.title())}}
+                }
             }
             button.account data-do="settings" title="模型与账号  ⌘," {
                 .avatar.live[self.profile.is_some()] {(icon("model"))}
@@ -197,6 +240,11 @@ impl Desktop {
 
     fn tools(&self) -> Markup {
         html! {
+            @if self.library.project.is_some() {
+                span.chip.mode {(icon("eye")) "只读"}
+            } @else {
+                button.chip data-do="open" {(icon("folder")) "打开项目"}
+            }
             button.chip data-do="settings" { (icon("model")) span.cut {(self.model().unwrap_or("选择模型"))} (icon("down")) }
             .spacer {}
             @if self.status.is_some() {
@@ -216,6 +264,24 @@ impl Desktop {
                 section.sheet role="dialog" aria-modal="true" aria-labelledby="dialog-title" {
                     @if self.status.is_none() { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
+                        Sheet::Search => {
+                            h2 #dialog-title {"搜索项目会话"}
+                            @if self.library.project.is_none() {
+                                p {"先打开项目，即可查看本地记录。"}
+                                button.primary data-do="open" {(icon("folder")) "打开项目"}
+                            } @else {
+                                input #search type="search" placeholder="搜索任务、模型或编号" autocomplete="off" spellcheck="false";
+                                .options {
+                                    @for entry in &self.library.entries {
+                                        button.option data-do="restore" data-value=(entry.id) title=(entry.id) {
+                                            (icon("chat"))
+                                            .cut { b.cut {(entry.label)} small {(entry.model) " · " (age(entry.updated))} }
+                                        }
+                                    }
+                                    .empty-list {"没有匹配的会话"}
+                                }
+                            }
+                        }
                         Sheet::Settings => {
                             h2 #dialog-title {"模型与账号"}
                             @if let Some(name) = self.model() {
@@ -266,10 +332,21 @@ impl Desktop {
             @if let Some(text) = &self.error { .toast { span {(text)} (control("dismiss","close","关闭提示")) } }
         };
         let suggestions = html! {
-            button.suggestion data-do="fill" {"帮我设计一个 Rust 命令行工具"}
-            button.suggestion data-do="fill" {"解释这段代码"}
+            @if self.library.project.is_some() {
+                button.suggestion data-do="fill" {"梳理项目结构和入口"}
+                button.suggestion data-do="fill" {"帮我找到测试命令"}
+            } @else {
+                button.suggestion data-do="fill" {"帮我设计一个 Rust 命令行工具"}
+                button.suggestion data-do="fill" {"解释这段代码"}
+            }
         };
-        let header = html! { span.cut {(self.title())} };
+        let header = html! {
+            @if let Some(repo) = &self.library.project {
+                button.crumb data-do="open" title=(repo.root.display()) { (icon("folder")) span.cut {(name(&repo.root))} }
+                (icon("right"))
+            }
+            span.cut {(self.title())}
+        };
         let rows = html! { @for msg in &self.messages { (row(msg)) } };
         json!({
             "parts":{
@@ -278,7 +355,7 @@ impl Desktop {
                 "transcript":rows.into_string(), "modal":self.sheet().into_string(),
                 "suggestions":suggestions.into_string(), "notice":notice.into_string(),
             },
-            "connected":self.profile.is_some(), "empty":self.messages.is_empty(),
+            "project":self.library.project.is_some(), "connected":self.profile.is_some(), "empty":self.messages.is_empty(),
             "generation":self.generation, "status":self.status,
         })
         .to_string()

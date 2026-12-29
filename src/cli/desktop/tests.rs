@@ -75,3 +75,57 @@ fn desktop_previews() -> Result<()> {
     save("chat", &app)?;
     Ok(())
 }
+
+fn repository() -> Result<tempfile::TempDir> {
+    let repo = tempdir()?;
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .status()?
+            .success()
+    );
+    std::fs::write(repo.path().join("main.rs"), "fn main() {}\n")?;
+    Ok(repo)
+}
+
+#[test]
+fn project_history_opens_offline_without_sending_data_or_resuming() -> Result<()> {
+    let home = tempdir()?;
+    let repo = repository()?;
+    let mut app = Desktop::new(home.path().into());
+    assert!(serde_json::from_str::<Request>(r#"{"action":"folder","value":"/"}"#).is_err());
+    app.request(Request::Folder(repo.path().into()))?;
+    let project = app.library.project.as_ref().unwrap();
+    let config = Profile::chatgpt("test-model".into())?.config().clone();
+    let (id, log) = project.turn(
+        "看看 @main.rs".into(),
+        config,
+        Dialogue::default(),
+        None,
+        Mode::Ask,
+        None,
+    )?;
+    drop(log);
+    let mut reopened = Desktop::new(home.path().into());
+    reopened.startup(None)?;
+    assert!(part(&reopened, "rail").contains("看看 @main.rs"));
+    reopened.request(Request::Search)?;
+    assert!(part(&reopened, "modal").contains("test-model"));
+    assert!(reopened.request(Request::Restore(id.clone()))?.is_none());
+    assert_eq!(reopened.library.latest.as_ref().unwrap().id, id);
+    assert_eq!(project.read(&id, None)?.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("main.rs"))?,
+        "fn main() {}\n"
+    );
+    reopened.request(Request::Leave)?;
+    assert!(reopened.messages.is_empty());
+    assert!(reopened.library.latest.is_none());
+    let mut closed = Desktop::new(home.path().into());
+    closed.startup(None)?;
+    assert!(closed.library.project.is_none());
+    closed.request(Request::Recent("0".into()))?;
+    assert_eq!(closed.library.project.unwrap().root, project.root);
+    Ok(())
+}

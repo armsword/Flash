@@ -1,15 +1,16 @@
 //! Only typed operator actions cross into the controller. The view receives
 //! display fragments and text deltas, never a Profile or a server response.
+mod library;
 mod view;
 mod window;
 pub use window::{in_app_bundle, start};
 
-use super::tui::worker::{Job, Message, Outcome, Update};
+use super::tui::worker::{Job, Message, NewTurn, Outcome, Update};
 use anyhow::{Context, Result, ensure};
 use flash::{
     model::codex::Codex,
     profile::{Auth, Profile},
-    run::Dialogue,
+    run::{Dialogue, Mode},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -22,6 +23,13 @@ enum Request {
     Ready,
     Drag,
     New,
+    Open,
+    #[serde(skip)]
+    Folder(PathBuf),
+    Recent(String),
+    Leave,
+    Search,
+    Restore(String),
     Settings,
     Login,
     Select(String),
@@ -35,6 +43,7 @@ enum Request {
 }
 
 enum Sheet {
+    Search,
     Settings,
     Login,
     Models(Vec<String>),
@@ -44,6 +53,7 @@ enum Sheet {
 struct Desktop {
     home: PathBuf,
     profile: Option<Profile>,
+    library: library::Library,
     messages: Vec<Message>,
     dialogue: Dialogue,
     sheet: Option<Sheet>,
@@ -111,6 +121,7 @@ impl Desktop {
         Self {
             home,
             profile,
+            library: library::Library::default(),
             messages: vec![],
             dialogue: Dialogue::default(),
             sheet: None,
@@ -122,6 +133,7 @@ impl Desktop {
 
     fn reset(&mut self) {
         self.messages.clear();
+        self.library.clear_turn();
         self.dialogue = Dialogue::default();
         self.sheet = None;
         self.generation += 1;
@@ -152,6 +164,19 @@ impl Desktop {
         }
         match action {
             Request::New => self.reset(),
+            Request::Folder(path) => self.open(Some(&path))?,
+            Request::Leave => self.open(None)?,
+            Request::Recent(key) => {
+                let path = self
+                    .library
+                    .recent
+                    .get(key.parse::<usize>()?)
+                    .cloned()
+                    .context("项目不在列表中")?;
+                self.open(Some(&path))?;
+            }
+            Request::Search => self.search()?,
+            Request::Restore(id) => self.restore(&id)?,
             Request::Settings => self.sheet = Some(Sheet::Settings),
             Request::Dismiss => self.sheet = None,
             Request::Login => {
@@ -173,20 +198,38 @@ impl Desktop {
             Request::Send(text) if self.sheet.is_none() => {
                 let goal = text.trim().to_owned();
                 ensure!(!goal.is_empty(), "请输入问题");
-                let client = self
-                    .profile
-                    .as_ref()
-                    .context("请先连接模型")?
-                    .connect(&self.home)?;
-                self.messages.push(Message::User(goal.clone()));
-                return Ok(Some(Work::Run(
-                    Box::new(Job::Talk {
+                let profile = self.profile.as_ref().context("请先连接模型")?;
+                if let Some(origin) = &self.library.origin {
+                    ensure!(
+                        origin.endpoint()? == profile.config().endpoint()?,
+                        "历史会话使用不同服务，请新建对话或切回原服务"
+                    );
+                }
+                let client = profile.connect(&self.home)?;
+                let history = self.dialogue.clone();
+                let job = if let Some(project) = self.library.project.clone() {
+                    self.library.origin = Some(profile.config().clone());
+                    Job::Task {
+                        project,
                         client,
-                        history: self.dialogue.clone(),
+                        spec: NewTurn {
+                            goal: goal.clone(),
+                            config: profile.config().clone(),
+                            history,
+                            draft: None,
+                            mode: Mode::Ask,
+                            check: None,
+                        },
+                    }
+                } else {
+                    Job::Talk {
+                        client,
+                        history,
                         goal: goal.clone(),
-                    }),
-                    goal,
-                )));
+                    }
+                };
+                self.messages.push(Message::User(goal.clone()));
+                return Ok(Some(Work::Run(Box::new(job), goal)));
             }
             _ => {}
         }
@@ -216,7 +259,7 @@ impl Desktop {
             Completion::Answer(Outcome::Cancelled, _) => self
                 .messages
                 .push(Message::Note("已停止，本轮未加入上下文".into())),
-            Completion::Answer(Outcome::Recorded(_), _) => unreachable!(),
+            Completion::Answer(Outcome::Recorded(run), _) => self.record(*run)?,
         }
         Ok(())
     }
@@ -285,10 +328,16 @@ impl Desktop {
 
 async fn controller(
     home: PathBuf,
+    dir: Option<PathBuf>,
     mut events: mpsc::UnboundedReceiver<Request>,
     send: impl Fn(String),
 ) {
     let mut app = Desktop::new(home);
+    if app.error.is_none()
+        && let Err(err) = app.startup(dir)
+    {
+        app.error = Some(format!("{err:#}"));
+    }
     while let Some(event) = events.recv().await {
         if matches!(event, Request::Quit) {
             break;

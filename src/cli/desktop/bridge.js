@@ -56,6 +56,7 @@
       }
       $("partial").textContent = "";
       $("status").textContent = data.status || "";
+      $("prompt").placeholder = data.project ? "询问项目中的代码，输入 @ 引用文件" : "想一起做点什么？";
       document.body.classList.toggle("empty", data.empty);
       document.body.classList.toggle("connected", connected);
       document.body.classList.toggle("busy", busy);
@@ -123,7 +124,10 @@
 
   function key(e) {
     if (e.isComposing || composing || e.keyCode === 229) return;
-    if (e.key === "Escape") {
+    if (e.target.id === "search" && e.key === "Enter") {
+      e.preventDefault();
+      $("modal").querySelector(".option:not([hidden])")?.click();
+    } else if (e.key === "Escape") {
       if (busy) post("stop");
       else if ($("modal").firstChild || $("notice").firstChild) post("dismiss");
       else focus();
@@ -159,6 +163,14 @@
     for (const name of ["dragover", "drop"]) {
       document.addEventListener(name, e => e.preventDefault());
     }
+    $("modal").addEventListener("input", e => {
+      if (e.target.id === "search") {
+        const needle = e.target.value.trim().toLowerCase();
+        $("modal").querySelectorAll(".option").forEach(node => {
+          node.hidden = !(node.textContent + node.dataset.value).toLowerCase().includes(needle);
+        });
+      }
+    });
     $("prompt").addEventListener("input", resize);
     window.addEventListener("resize", resize);
     post("ready");

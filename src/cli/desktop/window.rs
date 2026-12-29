@@ -54,6 +54,8 @@ fn menus(proxy: EventLoopProxy<NativeEvent>) -> Result<Menu> {
         true,
         &[
             &action("new", "新对话", Code::KeyN),
+            &action("open", "打开项目…", Code::KeyO),
+            &action("search", "搜索会话…", Code::KeyK),
             &Native::separator(),
             &Native::close_window(Some("关闭窗口")),
         ],
@@ -76,6 +78,8 @@ fn menus(proxy: EventLoopProxy<NativeEvent>) -> Result<Menu> {
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let command = match event.id().as_ref() {
             "new" => Request::New,
+            "open" => Request::Open,
+            "search" => Request::Search,
             "settings" => Request::Settings,
             "quit" => Request::Quit,
             _ => return,
@@ -86,7 +90,7 @@ fn menus(proxy: EventLoopProxy<NativeEvent>) -> Result<Menu> {
     Ok(menu)
 }
 
-pub fn start(home: PathBuf) -> Result<u8> {
+pub fn start(home: PathBuf, dir: Option<PathBuf>) -> Result<u8> {
     let events = EventLoopBuilder::<NativeEvent>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("Flash")
@@ -122,7 +126,7 @@ pub fn start(home: PathBuf) -> Result<u8> {
     std::thread::Builder::new()
         .name("flash-workspace".into())
         .spawn(move || {
-            runtime.block_on(controller(home, rx, |message| {
+            runtime.block_on(controller(home, dir, rx, |message| {
                 let _ = proxy.send_event(NativeEvent::Paint(message));
             }));
             let _ = proxy.send_event(NativeEvent::Close);
@@ -142,6 +146,15 @@ pub fn start(home: PathBuf) -> Result<u8> {
             }
             Event::UserEvent(NativeEvent::Input(Request::Drag)) => {
                 let _ = window.drag_window();
+            }
+            Event::UserEvent(NativeEvent::Input(Request::Open)) => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("打开 Git 项目")
+                    .set_parent(&window)
+                    .pick_folder()
+                {
+                    let _ = tx.send(Request::Folder(path));
+                }
             }
             Event::UserEvent(NativeEvent::Input(request)) => {
                 let _ = tx.send(request);
