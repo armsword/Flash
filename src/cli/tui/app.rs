@@ -54,6 +54,7 @@ pub struct App {
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("/model", "配置模型和密钥"),
+    ("/resume", "从暂停处继续"),
     ("/history", "查找本地任务    Ctrl+R"),
     ("/new", "开始新对话，历史任务保留"),
     ("/mode", "切换编程和只读模式"),
@@ -388,6 +389,7 @@ impl App {
                         .await?;
                     }
                 }
+                "resume" => self.resume(screen).await?,
                 "history" => {
                     let project = self.repo()?;
                     let selected = if !args.is_empty() {
@@ -481,6 +483,72 @@ impl App {
             self.previous.push(input.into());
         }
         self.execute(screen, job, input).await
+    }
+
+    async fn resume(&mut self, screen: &mut Screen) -> Result<()> {
+        use flash::run::Driver;
+        let id = self.latest.clone().context("请用 /history 选择任务")?;
+        let project = self.repo()?.clone();
+        let mut log = project.writer(&id)?;
+        let state = State::from(log.records())?;
+        ensure!(!state.done, "这次任务已完成。直接输入消息即可继续对话");
+        let model = match state.spec.mode {
+            Mode::Propose | Mode::Ask => {
+                let profile = self
+                    .profile
+                    .as_ref()
+                    .context("请先用 /model 连接原来的模型")?;
+                let config = &state.spec.provider;
+                ensure!(
+                    config.model == profile.config().model
+                        && config.structured == profile.config().structured,
+                    "恢复需要原模型 {} 和工具模式。用 /model 切换，或按 ↑ 重新发送",
+                    config.model
+                );
+                Some(profile.with_model(config.clone())?.client()?)
+            }
+            Mode::Verify | Mode::Demo => None,
+        };
+        if let Some(command) = &state.spec.check {
+            let message = if state.uncertain {
+                "上次检查结果未知。允许重新执行此命令？"
+            } else {
+                "此任务可在临时副本中执行以下命令"
+            };
+            if !super::check::confirm(screen, command, message).await? {
+                return Ok(());
+            }
+        }
+        let retry = state.uncertain;
+        let extra = if state.requests >= state.budget {
+            30.min(1000usize.saturating_sub(state.budget))
+        } else {
+            0
+        };
+        if extra > 0 {
+            ensure!(state.budget < 1000, "已达到单个任务的请求上限");
+            if !super::check::allow_more(screen, extra).await? {
+                return Ok(());
+            }
+        }
+        Driver {
+            log: &mut log,
+            store: &project.store,
+            observer: &mut (),
+        }
+        .resume(extra, retry)?;
+        self.rows.push(Message::Note("从上次保存的位置继续".into()));
+        self.execute(
+            screen,
+            Job::Resume {
+                project,
+                id,
+                log,
+                model,
+            },
+            "",
+        )
+        .await
     }
 
     fn restore(&mut self, id: &str) -> Result<()> {
@@ -642,7 +710,7 @@ impl App {
                 .push(Message::Note("已应用补丁 · 用 /undo 撤销".into()));
         } else if matches!(run.status, "open" | "check_pending" | "publishing") {
             self.rows.push(Message::Problem(format!(
-                "任务未结束 · {} · Ctrl+O 查看详情",
+                "任务未结束 · {} · /resume 继续 · Ctrl+O 查看详情",
                 run.id
             )));
         } else if run.mode == Mode::Verify {
@@ -661,7 +729,7 @@ impl App {
             {
                 "/model 检查服务地址、模型和密钥"
             } else {
-                "Ctrl+O 查看工具记录"
+                "/resume 继续 · Ctrl+O 查看工具记录"
             };
             self.rows.push(Message::Problem(format!(
                 "{reason}\n任务 {} 已暂停 · {hint}",

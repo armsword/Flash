@@ -114,3 +114,31 @@ pub async fn select(
         .await?
         .then(|| command.to_string()))
 }
+
+pub async fn allow_more(screen: &mut Screen, extra: usize) -> Result<bool> {
+    loop {
+        let mut ready = false;
+        screen.draw(|f| {
+            if small(f, 8) {
+                return;
+            }
+            let y = f.area().height / 2;
+            center(f, y - 2, "本次任务的模型请求额度已用完", bold(TEXT));
+            center(
+                f,
+                y,
+                &format!("继续最多再请求 {extra} 次，可能产生费用。"),
+                PEACH,
+            );
+            center(f, y + 2, "Y 继续   N 取消", MINT);
+            ready = true;
+        })?;
+        if let Event::Key(key) = screen.next().await? {
+            match key.code {
+                K::Char('y' | 'Y') if ready => return Ok(true),
+                K::Char('n' | 'N' | 'c') | K::Esc => return Ok(false),
+                _ => {}
+            }
+        }
+    }
+}

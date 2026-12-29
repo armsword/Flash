@@ -52,6 +52,12 @@ pub enum Job {
         id: String,
         command: String,
     },
+    Resume {
+        project: Project,
+        id: String,
+        log: Log,
+        model: Option<Chat>,
+    },
     Demo(Project),
 }
 
@@ -170,6 +176,28 @@ impl Job {
                     stop,
                 )
                 .await
+            }
+            Self::Resume {
+                project,
+                id,
+                log,
+                model,
+            } => {
+                if let Some(client) = model {
+                    drive(&project, id, log, client, observer, stop).await
+                } else if flash::run::State::from(log.records())?.spec.mode == Mode::Demo {
+                    drive(&project, id, log, demo::Demo, observer, stop).await
+                } else {
+                    drive(
+                        &project,
+                        id,
+                        log,
+                        crate::cli::task::VerifyOnly,
+                        observer,
+                        stop,
+                    )
+                    .await
+                }
             }
             Self::Demo(project) => {
                 let (id, log) = project.create(demo::spec(&project.store)?)?;
