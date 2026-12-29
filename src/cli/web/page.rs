@@ -223,7 +223,7 @@ pub(super) fn view(
                     h2{"Revisions"}
                     div.rail{
                         @for step in &history.steps {
-                            @if matches!(step.kind.as_str(),"start"|"edit"|"create"|"delete"|"check") {
+                            @if matches!(step.kind.as_str(),"start"|"edit"|"edit_line"|"create"|"delete"|"check") {
                                 (revision(&s.id,step,at,from))
                             }
                         }
@@ -276,7 +276,7 @@ fn revision(id: &str, step: &Step, at: Option<usize>, from: Option<usize>) -> Ma
                 "Check failed".into()
             }
         }
-        "edit" => format!("Edit {}", step.title),
+        "edit" | "edit_line" => format!("Edit {}", step.title),
         "create" => format!("Create {}", step.title),
         _ => format!("Delete {}", step.title),
     };

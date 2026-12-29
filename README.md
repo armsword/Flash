@@ -72,7 +72,7 @@ no plugins. An edit requires a previous read and a unique text match.
 When you know where to look, send the relevant lines in the first request.
 
 ```sh
-flash ask --focus src/tools/mod.rs:294-347 'How do edit and delete check file size?'
+flash ask --focus src/tools/mod.rs:307-360 'How do edit and delete check file size?'
 ```
 
 `ask` and `run` accept one `--focus FILE:LINE` or `--focus FILE:START-END`.
@@ -81,6 +81,13 @@ initial snapshot, counts as a read of that file and consumes context space.
 It can contain up to 200 lines and 8 KiB. Flash drops the excerpt when the
 file changes. Forks start without it. The model can still read other files.
 Use `--exclude` to omit paths and `--allow-write` to limit edits.
+
+On a writable selection the model can also use `edit_line`. It supplies
+the absolute line number and one line of code to insert before, insert
+after, or replace that line. Flash preserves indentation and line endings.
+The entire original selection must match once. A change to that file
+invalidates the line numbers. The model can read the new version and use
+an exact `edit` to continue.
 
 ## Review and accept
 

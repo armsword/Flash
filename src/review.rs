@@ -100,6 +100,11 @@ pub struct Step {
 
 pub fn target(call: &Call) -> String {
     let args: serde_json::Value = serde_json::from_str(&call.arguments).unwrap_or_default();
+    if call.name == "edit_line"
+        && let Some(line) = args["line"].as_u64()
+    {
+        return format!("line {line}");
+    }
     ["path", "query", "prefix"]
         .iter()
         .find_map(|key| args[*key].as_str())

@@ -7,7 +7,7 @@ use crate::{
     journal::{Journal, Record},
     model::{Config, Response, Usage},
     tools::{Call, Focus, Policy},
-    workspace::Scope,
+    workspace::{Scope, Tree},
 };
 use anyhow::{Context, Result, ensure};
 pub use context::{Prompt, build_prompt};
@@ -63,10 +63,25 @@ impl Spec {
     pub fn policy(&self) -> Policy {
         Policy {
             focused: self.focus.is_some(),
+            editable_lines: self
+                .focus
+                .as_ref()
+                .filter(|f| self.mode == Mode::Propose && self.scope.writable(&f.path))
+                .map(|f| (f.start, f.end)),
             read_only: self.mode == Mode::Ask,
             stop_on_pass: self.stop_on_pass,
             check: self.check.is_some(),
         }
+    }
+
+    pub(super) fn policy_at(&self, base: &Tree, tree: &Tree) -> Policy {
+        let mut policy = self.policy();
+        if let Some(focus) = &self.focus
+            && base.get(&focus.path) != tree.get(&focus.path)
+        {
+            policy.editable_lines = None;
+        }
+        policy
     }
 
     pub fn validate(&self) -> Result<()> {

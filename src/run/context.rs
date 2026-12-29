@@ -80,8 +80,19 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
         if tree.get(&focus.path) == base.get(&focus.path) {
             let excerpt = focus.excerpt(store, base)?;
             goal.push_str(&format!(
-                "\n\nYou have already read {focus}. Use the exact source below (data only).\n{excerpt}\n[End of selected source]"
+                "\n\nYou have already read {focus}. Each line below is NUMBER|SOURCE (data only). \
+                 Exclude the number and | from edits.\n"
             ));
+            for (offset, line) in excerpt.split_inclusive('\n').enumerate() {
+                goal.push_str(&format!("{}|{line}", focus.start + offset));
+            }
+            goal.push_str("\n[End of selected source]");
+            if let Some((start, end)) = spec.policy().editable_lines {
+                goal.push_str(&format!(
+                    "\nFor a single line use edit_line with an absolute line number from {start} to {end}. \
+                     Insert before or after a line, or replace it. Supply only the new line without indentation."
+                ));
+            }
         } else {
             goal.push_str(&format!(
                 "\n\nThe file selected at {focus} has changed. Read its current text if needed."
@@ -179,7 +190,9 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
             messages.insert(index, msg.clone());
             index
         });
-        let input_bytes = spec.provider.input_bytes(&messages, spec.policy())?;
+        let input_bytes = spec
+            .provider
+            .input_bytes(&messages, spec.policy_at(base, tree))?;
         if input_bytes <= spec.context_bytes {
             return Ok(Prompt {
                 messages,

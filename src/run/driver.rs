@@ -200,7 +200,7 @@ impl Driver<'_> {
                     })?;
                     let start = Instant::now();
                     let result = model
-                        .complete(&prompt.messages, spec.policy(), &mut |s| {
+                        .complete(&prompt.messages, spec.policy_at(&base, &tree), &mut |s| {
                             self.observer.delta(s)
                         })
                         .await;
@@ -229,7 +229,10 @@ impl Driver<'_> {
                 }
                 Action::Tool(_) | Action::Verify => {
                     let (id, tool) = match action {
-                        Action::Tool(call) => (Some(call.id.clone()), call.parse(spec.policy())),
+                        Action::Tool(call) => (
+                            Some(call.id.clone()),
+                            call.parse(spec.policy_at(&base, &tree)),
+                        ),
                         _ => (None, Ok(Tool::Check {})),
                     };
                     let revision = state.tree.to_owned();
@@ -262,6 +265,7 @@ impl Driver<'_> {
                         }
                     } else {
                         let mut session = Session {
+                            focus: spec.focus.as_ref(),
                             scope: &spec.scope,
                             store: self.store,
                             base: &base,
@@ -272,7 +276,10 @@ impl Driver<'_> {
                         let result = tool.and_then(|tool| {
                             edited = matches!(
                                 tool,
-                                Tool::Edit { .. } | Tool::Create { .. } | Tool::Delete { .. }
+                                Tool::Edit { .. }
+                                    | Tool::EditLine(_)
+                                    | Tool::Create { .. }
+                                    | Tool::Delete { .. }
                             );
                             session.execute(tool)
                         });
@@ -388,7 +395,7 @@ mod tests {
         assert!(state.inspected);
         let goal = |i: usize| script.prompts[i][1]["content"].as_str().unwrap();
         assert!(goal(0).contains("number:1"));
-        assert!(goal(0).contains("\n1\n[End of selected source]"));
+        assert!(goal(0).contains("\n1|1\n[End of selected source]"));
         assert!(!goal(1).contains("[End of selected source]"));
         assert!(goal(1).contains("has changed"));
         Ok(())

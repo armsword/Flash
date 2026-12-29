@@ -635,7 +635,7 @@ fn loopback_focused_tasks_send_only_selected_lines_and_forks_start_fresh() {
     assert!(body(0).contains("chosen source"));
     assert!(!body(0).contains("above selection") && !body(0).contains("below selection"));
     assert!(!body(1).contains("chosen source"));
-    assert!(body(2).contains("chosen source") && body(2).contains("below selection"));
+    assert!(body(2).contains("2|chosen source") && body(2).contains("3|below selection"));
     assert!(!body(2).contains("above selection"));
     assert!(
         requests[2]["response_format"]["json_schema"]["schema"]["oneOf"]
@@ -645,6 +645,179 @@ fn loopback_focused_tasks_send_only_selected_lines_and_forks_start_fresh() {
             .any(|v| v["properties"]["edit"].is_object())
     );
     assert!(fs::read_to_string(file).unwrap().contains("chosen source"));
+}
+
+#[test]
+fn loopback_structured_line_edit_adds_only_the_requested_statement() {
+    let f = Fixture::new();
+    fs::write(
+        f.root.path().join("note"),
+        "fn example() {\n    work();\n}\n",
+    )
+    .unwrap();
+    let (url, server) = serve(vec![response(
+        r#"{"edit_line":{"line":2,"action":"before","text":"guard();"}}"#,
+        &[],
+    )]);
+    let run = f.json(&[
+        "run",
+        "guard",
+        "--structured",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--focus",
+        "note:1-3",
+        "--max-requests",
+        "1",
+        "--stop-on-pass",
+        "--check",
+        "grep -q '^    guard();$' note",
+    ]);
+    let requests = server.join().unwrap();
+    assert!(
+        requests[0]["response_format"]
+            .to_string()
+            .contains("edit_line")
+    );
+    assert_eq!(run["status"], "verified");
+    assert_eq!(run["requests"], 1);
+    let patch = &f.json(&["diff"])[0];
+    assert_eq!(patch["added"], 1);
+    assert_eq!(patch["removed"], 0);
+}
+
+#[test]
+fn loopback_line_edit_expires_inside_the_batch_and_stays_expired_on_resume() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let file = f.root.path().join("note");
+    let original = "start\n    before\n    return\nend\n";
+    fs::write(&file, original).unwrap();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                (
+                    "a",
+                    "edit_line",
+                    json!({"line":3,"action":"before","text":"test"}),
+                ),
+                (
+                    "b",
+                    "edit_line",
+                    json!({"line":3,"action":"replace","text":"stale"}),
+                ),
+            ],
+        ),
+        response("finished", &[]),
+    ]);
+    let paused = f
+        .flash()
+        .args([
+            "run",
+            "insert",
+            "--model",
+            "test",
+            "--base-url",
+            &url,
+            "--focus",
+            "note:2-3",
+            "--check",
+            "grep -q '^    test$' note",
+            "--max-requests",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(paused.status.code(), Some(2));
+    let run: Value = serde_json::from_slice(&paused.stdout).unwrap();
+    let id = run["id"].as_str().unwrap();
+    let steps = f.json(&["show", id])["steps"].clone();
+    assert_eq!(steps[3]["kind"], "edit_line");
+    assert_eq!(steps[3]["ok"], true);
+    assert_eq!(steps[4]["ok"], false);
+    assert_eq!(steps[3]["tree"], steps[4]["tree"]);
+    let resumed = f.json(&["resume", id, "--extra-requests", "1"]);
+    assert_eq!(resumed["status"], "verified");
+    let requests = server.join().unwrap();
+    let tools = |r: usize| {
+        requests[r]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["function"]["name"] == "edit_line")
+    };
+    let bounds = &tools(0).unwrap()["function"]["parameters"]["properties"]["line"];
+    assert_eq!(bounds["minimum"], 2);
+    assert_eq!(bounds["maximum"], 3);
+    assert!(tools(1).is_none());
+    f.run(&["apply", id]);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "start\n    before\n    test\n    return\nend\n"
+    );
+    f.run(&["undo", id]);
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+}
+
+#[test]
+fn loopback_line_edits_require_a_unique_writable_selection() {
+    let f = Fixture::new();
+    fs::write(f.root.path().join("note"), "same\nsame\n").unwrap();
+    let reply = || {
+        response(
+            "",
+            &[(
+                "e",
+                "edit_line",
+                serde_json::json!({"line":1,"action":"replace","text":"changed"}),
+            )],
+        )
+    };
+    let (url, server) = serve(vec![
+        reply(),
+        response("done", &[]),
+        reply(),
+        response("done", &[]),
+        reply(),
+        response("done", &[]),
+    ]);
+    for args in [
+        vec!["ask"],
+        vec!["run", "--allow-write", "other"],
+        vec!["run"],
+    ] {
+        let read_only = args[0] == "ask";
+        let mut args = args;
+        args.extend([
+            "try",
+            "--model",
+            "test",
+            "--base-url",
+            &url,
+            "--focus",
+            "note:1",
+        ]);
+        let result = f.json(&args);
+        assert_eq!(result["tree"], result["base"]);
+        let step = &f.json(&["show", result["id"].as_str().unwrap()])["steps"][3];
+        assert_eq!(step["ok"], false);
+        if read_only {
+            assert_eq!(result["status"], "answered");
+        }
+    }
+    let requests = server.join().unwrap();
+    for i in [0, 2] {
+        assert!(!requests[i]["tools"].to_string().contains("edit_line"));
+    }
+    assert!(
+        requests[5]["messages"]
+            .to_string()
+            .contains("ambiguous match")
+    );
 }
 
 #[test]

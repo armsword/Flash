@@ -36,6 +36,18 @@ pub fn definitions(policy: Policy) -> Vec<Value> {
         &["steps", "completed"],
     );
     if !policy.read_only {
+        if let Some((start, end)) = policy.editable_lines {
+            add(
+                "edit_line",
+                "Change one line in the selected source. Use the absolute line number. Supply one line of code without indentation or a newline. Flash preserves the target indentation.",
+                json!({
+                    "line":{"type":"integer","minimum":start,"maximum":end},
+                    "action":{"type":"string","enum":["before","after","replace"]},
+                    "text":{"type":"string","minLength":1}
+                }),
+                &["line", "action", "text"],
+            );
+        }
         add(
             "diff",
             "Review proposal changes against the original checkout.",

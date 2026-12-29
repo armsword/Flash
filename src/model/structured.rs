@@ -27,9 +27,10 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
     let goal = crate::tools::clip(goal, 1024);
     let mut tools = definitions(policy);
     tools.sort_by_key(|entry| match entry["function"]["name"].as_str() {
-        Some("read") => 0,
-        Some("edit") => 1,
-        _ => 2,
+        Some("edit_line") => 0,
+        Some("read") => 1,
+        Some("edit") => 2,
+        _ => 3,
     });
     for entry in tools {
         let function = &entry["function"];
@@ -72,7 +73,12 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
     instructions.push_str(
         r#"Use a path from the task or a previous result. For example {"read":{"path":"FILE"}}."#,
     );
-    if !first && !policy.read_only {
+    if let Some((start, end)) = policy.editable_lines {
+        writeln!(
+            instructions,
+            r#"For a one-line change in the selected lines {start}..{end}, prefer {{"edit_line":{{"line":{start},"action":"replace","text":"NEW CODE"}}}}. Use "before" or "after" to insert beside a line."#
+        )?;
+    } else if !first && !policy.read_only {
         instructions.push_str(r#" To fix code use {"edit":{"path":"FILE","old":"exact old text","new":"replacement"}}."#);
     }
     let hint = match last {
@@ -176,6 +182,7 @@ mod tests {
     fn a_plan_requires_progress_before_another_update() -> Result<()> {
         let policy = Policy {
             focused: false,
+            editable_lines: None,
             read_only: false,
             check: true,
             stop_on_pass: true,
@@ -203,6 +210,7 @@ mod tests {
     fn explicit_json_decisions_use_the_normal_policy() -> Result<()> {
         let policy = Policy {
             focused: false,
+            editable_lines: None,
             read_only: true,
             stop_on_pass: false,
             check: false,

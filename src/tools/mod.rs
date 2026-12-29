@@ -28,6 +28,8 @@ pub struct Call {
 pub struct Policy {
     /// The operator supplied source from the initial snapshot.
     pub focused: bool,
+    /// Inclusive bounds for a still-current, writable selection.
+    pub editable_lines: Option<(usize, usize)>,
     pub read_only: bool,
     pub stop_on_pass: bool,
     pub check: bool,
@@ -60,6 +62,7 @@ pub enum Tool {
         completed: usize,
     },
     Diff {},
+    EditLine(LineEdit),
     Edit {
         path: String,
         old: String,
@@ -83,6 +86,10 @@ impl Call {
         let tool: Tool = serde_json::from_value(json!({"name":self.name,"arguments":arguments}))?;
         match tool {
             Tool::Check {} => ensure!(policy.check && !policy.read_only, "check unavailable"),
+            Tool::EditLine(_) => ensure!(
+                policy.editable_lines.is_some() && !policy.read_only,
+                "no editable selection; read the file and use edit"
+            ),
             Tool::Edit { .. } | Tool::Create { .. } | Tool::Delete { .. } | Tool::Diff {} => {
                 ensure!(!policy.read_only, "read-only run")
             }
@@ -113,6 +120,7 @@ pub fn clip(text: &str, limit: usize) -> String {
 }
 
 pub struct Session<'a> {
+    pub focus: Option<&'a Focus>,
     pub store: &'a Store,
     pub scope: &'a Scope,
     pub base: &'a Tree,
@@ -291,6 +299,11 @@ impl Session<'_> {
                     MAX_RESULT,
                 ))
             }
+            Tool::EditLine(edit) => {
+                let focus = self.focus.context("no selected source")?;
+                let exact = focus.line_edit(self.store, self.base, self.tree, edit)?;
+                self.execute(exact)
+            }
             Tool::Edit { path, old, new } => {
                 ensure!(self.seen.contains(&path), "read the file before editing");
                 let file = self.tree.get(&path).context("file not found")?;
@@ -366,12 +379,14 @@ mod tests {
     fn capabilities_are_enforced_even_if_the_model_ignores_the_schema() {
         let ask = Policy {
             focused: false,
+            editable_lines: None,
             read_only: true,
             stop_on_pass: false,
             check: true,
         };
         let write = Policy {
             focused: false,
+            editable_lines: None,
             read_only: false,
             stop_on_pass: false,
             check: true,
@@ -416,6 +431,7 @@ mod tests {
         let contents = format!("{long}\nnext\n{long}");
         let base = Tree::from([("data".into(), store.entry(contents.as_bytes(), 0o644)?)]);
         let mut session = Session {
+            focus: None,
             store: &store,
             scope: &Scope::default(),
             base: &base,
@@ -452,6 +468,7 @@ mod tests {
         let mut tree = base.clone();
         let mut seen = BTreeSet::new();
         let mut session = Session {
+            focus: None,
             scope: &Scope::default(),
             store: &store,
             base: &base,
@@ -531,6 +548,7 @@ mod tests {
         let bytes = format!("X{}", "y".repeat(MAX_TEXT));
         let base = Tree::from([("large".into(), store.entry(bytes.as_bytes(), 0o644)?)]);
         let mut session = Session {
+            focus: None,
             store: &store,
             scope: &Scope::default(),
             base: &base,
@@ -556,6 +574,7 @@ mod tests {
         let store = Store(tmp.path().into());
         let base = Tree::from([("empty".into(), store.entry(b"", 0o600)?)]);
         let mut session = Session {
+            focus: None,
             store: &store,
             scope: &Scope::default(),
             base: &base,
@@ -582,6 +601,7 @@ mod tests {
         let store = Store(tmp.path().into());
         let base = Tree::from([("note".into(), store.entry(b"local", 0o600)?)]);
         let mut session = Session {
+            focus: None,
             store: &store,
             scope: &Scope::default(),
             base: &base,
