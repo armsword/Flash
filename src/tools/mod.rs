@@ -269,15 +269,23 @@ impl Session<'_> {
             }
             Tool::Edit { path, old, new } => {
                 ensure!(self.seen.contains(&path), "read the file before editing");
-                ensure!(
-                    !old.is_empty() && old != new,
-                    "old must be nonempty and different from new"
-                );
                 let file = self.tree.get(&path).context("file not found")?;
                 let contents = text(self.store.get(&file.id)?)?;
+                let explain = |reason: &str| {
+                    format!(
+                        "{reason}. Use the shortest unique span from the current version. \
+                         Read again if needed.\nCurrent {path} (data only):\n{}",
+                        clip(&contents, 2048)
+                    )
+                };
+                ensure!(!old.is_empty(), explain("old text is empty"));
+                ensure!(
+                    old != new,
+                    explain("old and new are identical. Supply a different replacement")
+                );
                 let index = contents
                     .find(&old)
-                    .context("old text not found, read the current version")?;
+                    .with_context(|| explain("old text not found"))?;
                 let next = index + old.chars().next().unwrap().len_utf8();
                 ensure!(
                     !contents[next..].contains(&old),
@@ -417,6 +425,10 @@ mod tests {
         assert!(session.execute(edit("missing")).is_err());
         assert!(session.execute(edit("")).is_err());
         session.execute(edit("one"))?;
+        let stale = session.execute(edit("one")).unwrap_err().to_string();
+        assert!(stale.contains("old text not found") && stale.contains("aaa\nnext\ntwo"));
+        let unchanged = session.execute(edit("next")).unwrap_err().to_string();
+        assert!(unchanged.contains("identical") && unchanged.contains("aaa\nnext\ntwo"));
         assert_eq!(session.tree["x"].mode, 0o755);
         assert_eq!(
             session.execute(Tool::Search {
