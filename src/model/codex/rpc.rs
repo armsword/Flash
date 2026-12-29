@@ -42,7 +42,7 @@ pub(super) fn executable() -> Option<PathBuf> {
 
 pub(super) struct Rpc {
     _child: Child,
-    pub _cwd: TempDir,
+    pub cwd: TempDir,
     reader: BufReader<ChildStdout>,
     input: ChildStdin,
     frame: Vec<u8>,
@@ -100,6 +100,9 @@ impl Rpc {
             "features.multi_agent=false",
             "features.multi_agent_v2=false",
             "features.hooks=false",
+            "features.goals=false",
+            "features.view_image=false",
+            "features.image_generation=false",
             "features.apps=false",
             "features.plugins=false",
             "features.memories=false",
@@ -112,7 +115,7 @@ impl Rpc {
             input: child.stdin.take().context("Codex 输入不可用")?,
             reader: BufReader::new(child.stdout.take().context("Codex 输出不可用")?),
             _child: child,
-            _cwd: cwd,
+            cwd,
             frame: vec![],
             queued: VecDeque::new(),
             seq: 0,

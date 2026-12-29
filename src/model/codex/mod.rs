@@ -1,6 +1,8 @@
 //! Managed ChatGPT sign-in. Only the official CLI talks to the account
 //! service. Flash receives an outcome and a list of selectable model IDs.
 mod rpc;
+mod turn;
+pub use turn::Session;
 
 use anyhow::{Context, Result, ensure};
 use reqwest::Url;

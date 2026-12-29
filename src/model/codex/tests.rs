@@ -171,3 +171,167 @@ async fn official_login_handshake() -> Result<()> {
     assert!(!signed_in(&mut client.rpc().await?).await?);
     Ok(())
 }
+
+use crate::model::Model;
+use crate::tools::Policy;
+
+fn policy() -> Policy {
+    Policy {
+        focused: false,
+        editable_lines: None,
+        read_only: true,
+        check: false,
+        stop_on_pass: false,
+    }
+}
+
+fn turn_peer(text: &str, status: &str) -> Result<(TempDir, Session)> {
+    let (dir, account) = peer(&[
+        ("account/read", account()),
+        (
+            "thread/start",
+            json!({"thread":{"id":"thread"},"sandbox":{"type":"readOnly","networkAccess":false}}),
+        ),
+        ("turn/start", json!({"turn":{"id":"turn"}})),
+        (
+            "",
+            json!({"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"other","delta":"unrelated"}}),
+        ),
+        (
+            "",
+            json!({"method":"item/agentMessage/delta","params":{"threadId":"thread","turnId":"turn","delta":text}}),
+        ),
+        (
+            "",
+            json!({"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":{"type":"agentMessage","text":text}}}),
+        ),
+        (
+            "",
+            json!({"method":"thread/tokenUsage/updated","params":{"threadId":"thread","turnId":"turn","tokenUsage":{"total":{"inputTokens":10,"outputTokens":5}}}}),
+        ),
+        (
+            "",
+            json!({"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":status}}}),
+        ),
+    ])?;
+    Ok((dir, account.select("test-model", 10)?))
+}
+
+#[tokio::test]
+async fn uses_ephemeral_threads_and_only_streams_chat_text() -> Result<()> {
+    let (dir, session) = turn_peer("你好", "completed")?;
+    let mut text = String::new();
+    let response = session
+        .talk(&Default::default(), "hi", &mut |s| text.push_str(s))
+        .await?;
+    assert_eq!(text, "你好");
+    assert_eq!(response.text, text);
+    assert_eq!(response.usage.unwrap().prompt_tokens, 10);
+    let requests = fs::read_to_string(dir.path().join("openai/requests"))?;
+    let thread: Value = serde_json::from_str(
+        requests
+            .lines()
+            .find(|s| s.contains("thread/start"))
+            .unwrap(),
+    )?;
+    assert_eq!(thread["params"]["ephemeral"], true);
+    assert_eq!(thread["params"]["approvalPolicy"], "never");
+    assert_eq!(thread["params"]["sandbox"], "read-only");
+    assert!(!requests.contains("outputSchema"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_valid_complete_decisions_become_flash_tools() -> Result<()> {
+    let read = r#"{"decision":{"read":{"path":"note","start":null,"lines":null}}}"#;
+    let (dir, mut session) = turn_peer(read, "completed")?;
+    let answer = session
+        .complete(&[], policy(), &mut |_| panic!("raw decision leaked"))
+        .await?;
+    assert_eq!(answer.calls[0].name, "read");
+    let requests = fs::read_to_string(dir.path().join("openai/requests"))?;
+    let turn: Value =
+        serde_json::from_str(requests.lines().find(|s| s.contains("turn/start")).unwrap())?;
+    let schema = &turn["params"]["outputSchema"];
+    assert!(schema["properties"]["decision"]["anyOf"].is_array());
+    assert!(!schema.to_string().contains("\"edit\""));
+    for (raw, status) in [
+        (read, "failed"),
+        ("partial", "completed"),
+        (r#"{"decision":{"delete":{"path":"note"}}}"#, "completed"),
+    ] {
+        let (_dir, mut s) = turn_peer(raw, status)?;
+        assert!(s.complete(&[], policy(), &mut |_| {}).await.is_err());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires the official Codex CLI and a loopback listener, no account"]
+async fn official_app_server_turn_with_loopback_provider() -> Result<()> {
+    use axum::{Router, body::Bytes, routing::post};
+    use tokio::{net::TcpListener, sync::mpsc};
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let app=Router::new().route("/v1/responses",post(move |body:Bytes| async move {
+        let _=tx.send(serde_json::from_slice::<Value>(&body).unwrap());
+        let text=r#"{"decision":{"answer":"local answer"}}"#;
+        let item=json!({"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":text}]});
+        let events=[
+            json!({"type":"response.created","response":{"id":"resp_1","status":"in_progress"}}),
+            json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","content":[]}}),
+            json!({"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":text}),
+            json!({"type":"response.output_item.done","output_index":0,"item":item}),
+            json!({"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[item]}}),
+        ];
+        let stream=events.into_iter().map(|msg|format!("event: {}\ndata: {msg}\n\n",msg["type"].as_str().unwrap())).collect::<String>();
+        ([("content-type","text/event-stream")],stream)
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let serve = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let home = tempfile::tempdir()?;
+    let state = home.path().join("openai");
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&state)?;
+    fs::write(
+        state.join("config.toml"),
+        format!(
+            r#"
+model_provider = "flash_local"
+[model_providers.flash_local]
+name = "Local test"
+base_url = "http://{addr}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
+"#
+        ),
+    )?;
+    let account = Codex::new(home.path())?;
+    let mut rpc = account.rpc().await?;
+    let result = tokio::time::timeout(
+        Duration::from_secs(25),
+        turn::turn(
+            &mut rpc,
+            "gpt-5.4-mini",
+            &[json!({"role":"user","content":"hello"})],
+            Some(policy()),
+            &mut |_| {},
+        ),
+    )
+    .await?;
+    serve.abort();
+    let body = rx.try_recv().context("no local request")?;
+    let tools: Vec<_> = body["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|v| v["name"].as_str().unwrap_or_default())
+        .collect();
+    eprintln!("Local transport saw these built-in tools: {tools:?}");
+    assert!(tools.iter().all(|name| *name == "request_user_input"));
+    assert_eq!(body["text"]["format"]["type"], "json_schema");
+    assert_eq!(result?.text, "local answer");
+    Ok(())
+}
