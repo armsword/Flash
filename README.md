@@ -72,7 +72,7 @@ no plugins. An edit requires a previous read and a unique text match.
 When you know where to look, send the relevant lines in the first request.
 
 ```sh
-flash ask --focus src/tools/mod.rs:267-322 'How do edit and delete check file size?'
+flash ask --focus src/tools/mod.rs:294-347 'How do edit and delete check file size?'
 ```
 
 `ask` and `run` accept one `--focus FILE:LINE` or `--focus FILE:START-END`.

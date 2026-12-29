@@ -125,6 +125,26 @@ fn text(bytes: Vec<u8>) -> Result<String> {
     String::from_utf8(bytes).context("not UTF-8 text")
 }
 
+// Keep the actual match visible even between very long adjacent lines.
+// All offsets come from exact UTF-8 substring matches.
+fn match_context(contents: &str, start: usize, needle: &str) -> String {
+    let before = &contents[..start];
+    let after = &contents[start + needle.len()..];
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap().chars().count() + 1;
+    let left = before.rmatch_indices('\n').nth(1).map_or(0, |(i, _)| i + 1);
+    let right = after
+        .match_indices('\n')
+        .nth(1)
+        .map_or(after.len(), |(i, _)| i);
+    format!(
+        "Line {line}, column {column}\n{}{}{}",
+        clip(&before[left..], 256),
+        clip(needle, 512),
+        clip(&after[..right], 256),
+    )
+}
+
 impl Session<'_> {
     fn page(
         &self,
@@ -295,10 +315,14 @@ impl Session<'_> {
                     .find(&old)
                     .with_context(|| explain("old text not found"))?;
                 let next = index + old.chars().next().unwrap().len_utf8();
-                ensure!(
-                    !contents[next..].contains(&old),
-                    "ambiguous match, include more surrounding text"
-                );
+                if let Some(offset) = contents[next..].find(&old) {
+                    bail!(
+                        "ambiguous match. Include enough surrounding text to identify one location. \
+                         First two matches in {path} (data only):\n{}\n\n{}",
+                        match_context(&contents, index, &old),
+                        match_context(&contents, next + offset, &old)
+                    );
+                }
                 self.change(path, Some(contents.replacen(&old, &new, 1)), file.mode)
             }
             Tool::Create { path, content } => {
@@ -407,6 +431,20 @@ mod tests {
     }
 
     #[test]
+    fn matching_locations_count_characters_and_bound_long_neighboring_lines() {
+        let source = format!(
+            "{}\n第一处 值\nnext\nother\n第二处 值\n{}",
+            "头".repeat(8000),
+            "尾".repeat(8000)
+        );
+        let first = match_context(&source, source.find('值').unwrap(), "值");
+        let last = match_context(&source, source.rfind('值').unwrap(), "值");
+        assert!(first.starts_with("Line 2, column 5") && first.ends_with("第一处 值\nnext"));
+        assert!(last.starts_with("Line 5, column 5\nother\n第二处 值"));
+        assert!(first.len() < 512 && last.len() < 512);
+    }
+
+    #[test]
     fn read_search_and_guarded_edits_share_a_revision() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let store = Store(tmp.path().into());
@@ -434,7 +472,9 @@ mod tests {
             })?,
             "one\n\n… continue at line 3"
         );
-        assert!(session.execute(edit("aa")).is_err());
+        let ambiguous = session.execute(edit("aa")).unwrap_err().to_string();
+        assert!(ambiguous.contains("Line 1, column 1") && ambiguous.contains("Line 1, column 2"));
+        assert_eq!(&base, session.tree);
         assert!(session.execute(edit("missing")).is_err());
         assert!(session.execute(edit("")).is_err());
         session.execute(edit("one"))?;
