@@ -418,6 +418,13 @@ impl<'a> State<'a> {
             }
             if reply.calls.is_empty() {
                 return match (self.spec.check.as_ref(), self.last_check) {
+                    // Keep ordinary conversation free of automatic shell effects.
+                    // The check tool itself still requires operator opt-in.
+                    (Some(_), None)
+                        if self.spec.dialogue.is_some() && self.tree == self.spec.base =>
+                    {
+                        Action::Finish
+                    }
                     (Some(_), None) => Action::Verify,
                     (_, Some(check)) if !check.passed() => {
                         Action::Pause("the final proposal failed verification")
@@ -571,6 +578,31 @@ mod tests {
         assert!(matches!(State::from(&log)?.next(), Action::Verify));
         push(&mut log, Event::Done);
         assert!(State::from(&log).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_configured_check_only_auto_runs_on_changed_chat_snapshots() -> Result<()> {
+        for (conversation, modified, verify) in [
+            (true, false, false),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            let mut spec = fixture();
+            spec.dialogue = conversation.then(Dialogue::default);
+            if modified {
+                spec.start = "modified".into();
+            }
+            let mut log = vec![];
+            push(
+                &mut log,
+                Event::Started {
+                    spec: Box::new(spec),
+                },
+            );
+            push(&mut log, assistant(&[]));
+            assert_eq!(matches!(State::from(&log)?.next(), Action::Verify), verify);
+        }
         Ok(())
     }
 

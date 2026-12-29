@@ -47,6 +47,11 @@ pub enum Job {
         client: Chat,
         spec: NewTurn,
     },
+    Verify {
+        project: Project,
+        id: String,
+        command: String,
+    },
     Demo(Project),
 }
 
@@ -149,6 +154,22 @@ impl Job {
                 .await
                 .context("创建工作快照失败")??;
                 drive(&project, id, log, client, observer, stop).await
+            }
+            Self::Verify {
+                project,
+                id,
+                command,
+            } => {
+                let (next, log) = project.verification(&id, None, Some(command))?;
+                drive(
+                    &project,
+                    next,
+                    log,
+                    crate::cli::task::VerifyOnly,
+                    observer,
+                    stop,
+                )
+                .await
             }
             Self::Demo(project) => {
                 let (id, log) = project.create(demo::spec(&project.store)?)?;

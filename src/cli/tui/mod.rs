@@ -1,4 +1,5 @@
 mod app;
+mod check;
 mod editor;
 mod review;
 mod screen;

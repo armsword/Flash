@@ -37,6 +37,7 @@ pub struct App {
     pub hint: String,
     pub history: Dialogue,
     pub draft: Option<String>,
+    pub check: Option<String>,
     pub latest: Option<String>,
     applied: Vec<String>,
     pub choice: usize,
@@ -53,6 +54,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/model", "配置模型和密钥"),
     ("/new", "开始新对话，历史任务保留"),
     ("/mode", "切换编程和只读模式"),
+    ("/check", "设置检查命令并验证补丁"),
+    ("/verify", "重新验证补丁"),
     ("/diff", "查看补丁    Ctrl+G"),
     ("/apply", "审阅并写入项目"),
     ("/undo", "撤销上次应用"),
@@ -89,6 +92,7 @@ impl App {
             hint: String::new(),
             history: Dialogue::default(),
             draft: None,
+            check: None,
             latest: None,
             applied: vec![],
             choice: 0,
@@ -103,6 +107,7 @@ impl App {
 
     fn reset(&mut self) {
         self.history = Dialogue::default();
+        self.check = None;
         self.draft = None;
         self.latest = None;
         self.applied.clear();
@@ -334,6 +339,47 @@ impl App {
                 "new" | "clear" => self.reset(),
                 "mode" => self.toggle(),
                 "model" => self.configure(screen).await?,
+                "check" | "verify" => {
+                    if name == "check" && args.trim() == "off" {
+                        self.check = None;
+                        self.hint = "已关闭自动检查".into();
+                        return Ok(());
+                    }
+                    let project = self.repo()?.clone();
+                    let id = self.draft.clone();
+                    let command = if name == "verify" {
+                        ensure!(id.is_some(), "没有待验证的补丁");
+                        self.check.clone().context("请用 /check 设置检查命令")?
+                    } else {
+                        let Some(command) = super::check::select(
+                            screen,
+                            &project.root,
+                            self.check.as_deref(),
+                            args.trim(),
+                            id.is_some(),
+                        )
+                        .await?
+                        else {
+                            return Ok(());
+                        };
+                        self.check = Some(command.clone());
+                        command
+                    };
+                    self.rows
+                        .push(Message::Note(format!("检查命令 · {command}")));
+                    if let Some(id) = id {
+                        self.execute(
+                            screen,
+                            Job::Verify {
+                                project,
+                                id,
+                                command,
+                            },
+                            "",
+                        )
+                        .await?;
+                    }
+                }
                 "diff" => self.review(screen, None).await?,
                 "apply" => self.review(screen, Some(Direction::Apply)).await?,
                 "undo" => self.review(screen, Some(Direction::Undo)).await?,
@@ -387,7 +433,11 @@ impl App {
                     history,
                     draft: self.draft.clone(),
                     mode: self.mode,
-                    check: None,
+                    check: if self.mode == Mode::Ask {
+                        None
+                    } else {
+                        self.check.clone()
+                    },
                 },
             }
         } else {
@@ -508,10 +558,19 @@ impl App {
         {
             self.history.remember(&run.goal, text);
         }
-        if run.mode == Mode::Propose {
+        if matches!(run.mode, Mode::Propose | Mode::Verify) {
             self.draft = (run.tree != run.base).then(|| run.id.clone());
         }
-        if let Some(reason) = &run.paused {
+        if run.mode == Mode::Verify {
+            let status = match run.passed {
+                Some(true) => Message::Note("检查通过 · Ctrl+G 审阅当前补丁".into()),
+                Some(false) => {
+                    Message::Problem("检查失败 · 可继续描述如何修复，或用 /verify 重试".into())
+                }
+                None => Message::Problem("检查中断 · 结果未知，请先检查执行记录".into()),
+            };
+            self.rows.push(status);
+        } else if let Some(reason) = &run.paused {
             self.rows.push(Message::Problem(format!(
                 "{reason}\n任务 {} 已暂停 · /model 检查配置",
                 run.id
