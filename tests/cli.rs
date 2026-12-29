@@ -968,6 +968,16 @@ fn loopback_structured_repair_stops_for_evidence_or_a_concrete_blocker() {
     assert_eq!(resumed["requests"], 3);
     let sent = server.join().unwrap();
     for body in &sent[1..] {
+        let variants = body["response_format"]["json_schema"]["schema"]["oneOf"]
+            .as_array()
+            .unwrap();
+        let edit = variants
+            .iter()
+            .find_map(|v| v["properties"]["edit"]["properties"].as_object())
+            .unwrap();
+        // Some constrained decoders emit fields in the order received.
+        let fields: Vec<_> = edit.keys().map(String::as_str).collect();
+        assert_eq!(fields, ["path", "old", "new"]);
         let schema = body["response_format"]["json_schema"]["schema"].to_string();
         assert!(!schema.contains("\"answer\""));
         assert!(schema.contains("\"edit\"") && schema.contains("\"blocked\""));
