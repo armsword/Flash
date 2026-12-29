@@ -1,11 +1,11 @@
 mod view;
 
 use super::{editor::Editor, screen::Screen, style::single};
-use crate::cli::providers::{PROVIDERS, connection, provider};
+use crate::cli::providers::{PROVIDERS, connection, effort_index, provider};
 use anyhow::Result;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
 use flash::{
-    model::Config,
+    model::{Config, codex::ModelOption},
     profile::{self, Auth, Profile},
 };
 use std::{env, path::Path};
@@ -148,19 +148,50 @@ impl Form {
     }
 }
 
+#[derive(Default)]
 struct Models {
-    ids: Vec<String>,
+    items: Vec<ModelOption>,
     query: String,
     selected: usize,
+    effort: Option<usize>,
 }
 impl Models {
-    fn matches(&self) -> Vec<&str> {
+    fn api(ids: Vec<String>) -> Self {
+        Self {
+            items: ids
+                .into_iter()
+                .map(|id| ModelOption {
+                    id,
+                    efforts: vec![],
+                    default_effort: None,
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    fn account(items: Vec<ModelOption>, current: Option<&Profile>) -> Self {
+        let selected = current
+            .filter(|p| p.auth() == Auth::ChatGpt)
+            .and_then(|p| items.iter().position(|m| m.id == p.config().model))
+            .unwrap_or(0);
+        Self {
+            items,
+            selected,
+            ..Self::default()
+        }
+    }
+
+    fn matches(&self) -> Vec<&ModelOption> {
         let q = self.query.to_lowercase();
-        self.ids
+        self.items
             .iter()
-            .filter(|s| s.to_lowercase().contains(&q))
-            .map(String::as_str)
+            .filter(|m| m.id.to_lowercase().contains(&q))
             .collect()
+    }
+
+    fn chosen(&self) -> Option<&ModelOption> {
+        self.matches().get(self.selected).copied()
     }
 }
 
@@ -199,6 +230,9 @@ impl Setup<'_> {
     fn input(&mut self, event: Event) -> Result<Action> {
         if let Event::Paste(text) = event {
             if let Some(models) = &mut self.models {
+                if models.effort.is_some() {
+                    return Ok(Action::Wait);
+                }
                 let query = text.trim();
                 if models.query.len() + query.len() <= 512 {
                     models.query.push_str(&single(query));
@@ -219,6 +253,23 @@ impl Setup<'_> {
             return Ok(Action::Cancel);
         }
         if let Some(models) = &mut self.models {
+            if let Some(index) = models.effort
+                && let Some(model) = models.chosen()
+            {
+                models.effort = match key.code {
+                    K::Esc => None,
+                    K::Up => Some(index.saturating_sub(1)),
+                    K::Down => Some((index + 1).min(model.efforts.len())),
+                    K::Home => Some(0),
+                    K::End => Some(model.efforts.len()),
+                    K::Enter => {
+                        let value = index.checked_sub(1).map(|i| model.efforts[i].as_str());
+                        return Ok(Action::Save(Profile::chatgpt_choice(model, value)?));
+                    }
+                    _ => Some(index),
+                };
+                return Ok(Action::Wait);
+            }
             match key.code {
                 K::Esc => self.models = None,
                 K::Home => models.selected = 0,
@@ -233,11 +284,15 @@ impl Setup<'_> {
                         (models.selected + 1).min(models.matches().len().saturating_sub(1))
                 }
                 K::Enter => {
-                    if let Some(id) = models.matches().get(models.selected) {
+                    if let Some(model) = models.chosen() {
                         let Some(form) = self.form.as_mut() else {
-                            return Ok(Action::Save(Profile::chatgpt((*id).into())?));
+                            if model.efforts.is_empty() {
+                                return Ok(Action::Save(Profile::chatgpt(model.id.clone())?));
+                            }
+                            models.effort = Some(effort_index(model, self.current));
+                            return Ok(Action::Wait);
                         };
-                        form.model = Editor::new(id);
+                        form.model = Editor::new(&model.id);
                         form.select(Field::Submit);
                         self.models = None;
                     }
@@ -388,13 +443,7 @@ pub async fn configure(
                 }
             }
             Ok(Action::Login) => match login(screen, home, &state).await {
-                Ok(Some(ids)) => {
-                    state.models = Some(Models {
-                        ids,
-                        query: String::new(),
-                        selected: 0,
-                    })
-                }
+                Ok(Some(items)) => state.models = Some(Models::account(items, state.current)),
                 Ok(None) => {}
                 Err(error) => state.error = format!("{error:#}"),
             },
@@ -407,7 +456,7 @@ pub async fn configure(
                     tokio::select! {
                         result = &mut request => {
                             match result {
-                                Ok(ids) => state.models=Some(Models {ids,query:String::new(),selected:0}),
+                                Ok(ids) => state.models=Some(Models::api(ids)),
                                 Err(error) => state.error=format!("{error:#}"),
                             }
                             break;
@@ -426,10 +475,14 @@ pub async fn configure(
     }
 }
 
-async fn login(screen: &mut Screen, home: &Path, state: &Setup<'_>) -> Result<Option<Vec<String>>> {
+async fn login(
+    screen: &mut Screen,
+    home: &Path,
+    state: &Setup<'_>,
+) -> Result<Option<Vec<ModelOption>>> {
     let account = flash::model::codex::Codex::new(home)?;
     let (cancel, stop) = tokio::sync::oneshot::channel();
-    let login = account.login(crate::cli::providers::open_login, stop);
+    let login = account.login_catalog(crate::cli::providers::open_login, stop);
     tokio::pin!(login);
     loop {
         screen.draw(|f| state.draw(f, true))?;

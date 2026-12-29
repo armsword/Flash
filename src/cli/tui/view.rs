@@ -27,7 +27,18 @@ impl App {
             .profile
             .as_ref()
             .map_or("未配置模型", |p| p.config().model.as_str());
-        let model = fit(model, w.saturating_sub(20).min(w / 2));
+        let space = w.saturating_sub(20).min(w / 2);
+        let model = if let Some(level) = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.config().reasoning_effort.as_ref())
+        {
+            let label = fit(crate::cli::providers::effort_label(level), space / 2);
+            let prefix = fit(model, space.saturating_sub(3 + label.width() as u16));
+            fit(&format!("{prefix} · {label}"), space)
+        } else {
+            fit(model, space)
+        };
         let end = x + w - model.width() as u16;
         let title = fit(&name, end.saturating_sub(x + 15));
         let line = Line::from(vec![

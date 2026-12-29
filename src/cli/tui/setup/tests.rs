@@ -55,11 +55,7 @@ fn choose_an_id_select_session_only_and_return_a_usable_connection() -> Result<(
     s.input(key(K::Enter))?;
     s.input(Event::Paste("session-key".into()))?;
     s.input(key(K::Enter))?;
-    s.models = Some(Models {
-        ids: vec!["test-a".into(), "test-b".into()],
-        query: String::new(),
-        selected: 0,
-    });
+    s.models = Some(Models::api(vec!["test-a".into(), "test-b".into()]));
     s.input(key(K::Char('b')))?;
     s.input(key(K::Enter))?;
     s.input(key(K::Up))?;
@@ -77,11 +73,11 @@ fn choose_an_id_select_session_only_and_return_a_usable_connection() -> Result<(
 fn pasted_model_filter_is_editable_and_never_submits_the_form() -> Result<()> {
     let mut s = wizard();
     s.input(key(K::Char('3')))?;
-    s.models = Some(Models {
-        ids: vec!["alpha".into(), "beta".into(), "gamma".into()],
-        query: String::new(),
-        selected: 0,
-    });
+    s.models = Some(Models::api(vec![
+        "alpha".into(),
+        "beta".into(),
+        "gamma".into(),
+    ]));
     s.input(key(K::End))?;
     assert!(screen(&s, 80, 24).contains("03 / 03"));
     assert!(matches!(
@@ -89,7 +85,7 @@ fn pasted_model_filter_is_editable_and_never_submits_the_form() -> Result<()> {
         Action::Wait
     ));
     assert!(screen(&s, 40, 14).contains("01 / 01"));
-    assert_eq!(s.models.as_ref().unwrap().matches(), ["beta"]);
+    assert_eq!(s.models.as_ref().unwrap().chosen().unwrap().id, "beta");
     s.input(Event::Key(KeyEvent::new(K::Char('u'), M::CONTROL)))?;
     s.input(key(K::End))?;
     assert!(matches!(s.input(key(K::Enter))?, Action::Wait));
@@ -107,11 +103,7 @@ fn openai_login_selects_a_managed_model_without_a_key_form() -> Result<()> {
             .contains("使用ChatGPT登录")
     );
     assert!(matches!(s.input(key(K::Enter))?, Action::Login));
-    s.models = Some(Models {
-        ids: vec!["account-model".into()],
-        query: String::new(),
-        selected: 0,
-    });
+    s.models = Some(Models::api(vec!["account-model".into()]));
     let Action::Save(profile) = s.input(key(K::Enter))? else {
         panic!()
     };
@@ -122,5 +114,54 @@ fn openai_login_selects_a_managed_model_without_a_key_form() -> Result<()> {
     s.input(key(K::Enter))?;
     assert!(s.form.is_some());
     assert!(screen(&s, 60, 24).contains("API Key"));
+    Ok(())
+}
+
+#[test]
+fn managed_reasoning_choices_preserve_filter_and_preselect_saved_effort() -> Result<()> {
+    use flash::model::codex::ReasoningEffort;
+    let model = ModelOption {
+        id: "large".into(),
+        efforts: ["low", "medium", "high", "xhigh", "max", "ultra"]
+            .map(|s| ReasoningEffort::try_from(s.to_owned()).unwrap())
+            .into(),
+        default_effort: Some(ReasoningEffort::try_from("medium".to_string()).unwrap()),
+    };
+    let previous = Profile::chatgpt_choice(&model, Some("xhigh"))?;
+    let mut small = model.clone();
+    small.id = "small".into();
+    small.efforts.truncate(2);
+    let mut s = Setup {
+        current: Some(&previous),
+        models: Some(Models::account(vec![small, model], Some(&previous))),
+        ..wizard()
+    };
+    assert_eq!(s.models.as_ref().unwrap().selected, 1);
+    s.input(Event::Paste("larg".into()))?;
+    assert!(matches!(s.input(key(K::Enter))?, Action::Wait));
+    let compact = screen(&s, 40, 14).replace(' ', "");
+    assert!(compact.contains("推理强度") && compact.contains("›极高") && compact.contains("Ultra"));
+    s.input(Event::Paste("small".into()))?;
+    s.input(key(K::Esc))?;
+    assert_eq!(s.models.as_ref().unwrap().query, "larg");
+    s.input(key(K::Enter))?;
+    s.input(key(K::Down))?;
+    let Action::Save(changed) = s.input(key(K::Enter))? else {
+        panic!()
+    };
+    assert_eq!(
+        changed.config().reasoning_effort.as_ref().unwrap().as_str(),
+        "max"
+    );
+    s.input(key(K::Home))?;
+    let Action::Save(default) = s.input(key(K::Enter))? else {
+        panic!()
+    };
+    assert!(default.config().reasoning_effort.is_none());
+    s.input(key(K::Esc))?;
+    s.input(Event::Key(KeyEvent::new(K::Char('u'), M::CONTROL)))?;
+    s.input(key(K::Enter))?;
+    let small = screen(&s, 80, 24).replace(' ', "");
+    assert!(small.contains("›模型默认") && !small.contains("Max"));
     Ok(())
 }

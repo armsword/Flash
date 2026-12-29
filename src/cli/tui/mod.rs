@@ -32,7 +32,13 @@ pub async fn setup(home: &Path) -> Result<u8> {
     let configured = setup::configure(&mut screen, home, current.as_ref(), error, true).await?;
     drop(screen);
     if let setup::Choice::Selected(profile) = configured {
-        println!("模型设置已保存 · {}", super::clean(&profile.config().model));
+        let config = profile.config();
+        let level = config
+            .reasoning_effort
+            .as_ref()
+            .map(|e| format!(" · {}", super::providers::effort_label(e)))
+            .unwrap_or_default();
+        println!("模型设置已保存 · {}{level}", super::clean(&config.model));
     }
     Ok(0)
 }

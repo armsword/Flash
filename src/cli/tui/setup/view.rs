@@ -1,5 +1,5 @@
 use super::{Field, Form, OpenAi, PROVIDERS, Setup, profile};
-use crate::cli::tui::style::*;
+use crate::cli::{providers::effort_label, tui::style::*};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -46,6 +46,42 @@ impl Setup<'_> {
         let top = (area.height.saturating_sub(if compact { 14 } else { 22 })) / 2;
         if let Some(models) = &self.models {
             let filtered = models.matches();
+            if let Some(index) = models.effort
+                && let Some(model) = filtered.get(models.selected)
+            {
+                let height = (area.height - top - 7).min(14) as usize;
+                let count = (model.efforts.len() + 1).min(height);
+                let start = index.saturating_sub(count - 1);
+                put(f, x, top, w, "推理强度", bold(TEXT));
+                put(f, x + 11, top, w - 11, &model.id, SOFT);
+                for i in start..start + count {
+                    let y = top + 3 + (i - start) as u16;
+                    let label = if i == 0 {
+                        model.default_effort.as_ref().map_or_else(
+                            || "模型默认".to_string(),
+                            |e| format!("模型默认  ·  当前为{}", effort_label(e)),
+                        )
+                    } else {
+                        effort_label(&model.efforts[i - 1]).to_owned()
+                    };
+                    if i == index {
+                        fill(f, Rect::new(x, y, w, 1), ACTIVE);
+                        put(f, x + 1, y, 2, "›", bold(MINT));
+                    }
+                    put(
+                        f,
+                        x + 4,
+                        y,
+                        w - 5,
+                        &label,
+                        if i == index { MINT } else { TEXT },
+                    );
+                }
+                let footer = top + count as u16 + 4;
+                put(f, x, footer, w, "↑↓ 选择   Enter 保存   Esc 返回", SOFT);
+                put(f, x, footer + 1, w, &self.error, RED);
+                return;
+            }
             put(f, x, top, w, "选择模型", bold(TEXT));
             let position = format!(
                 "{:02} / {:02}",
@@ -72,14 +108,21 @@ impl Setup<'_> {
             f.set_cursor_position((x + 4 + cursor, top + 2));
             let count = (area.height - top - 8).min(14) as usize;
             let start = models.selected.saturating_sub(count - 1);
-            for (i, id) in filtered.iter().enumerate().skip(start).take(count) {
+            for (i, model) in filtered.iter().enumerate().skip(start).take(count) {
                 let y = top + 4 + (i - start) as u16;
                 let active = i == models.selected;
                 if active {
                     fill(f, Rect::new(x, y, w, 1), ACTIVE);
                     put(f, x + 1, y, 2, "›", bold(MINT));
                 }
-                put(f, x + 4, y, w - 5, id, if active { MINT } else { SOFT });
+                put(
+                    f,
+                    x + 4,
+                    y,
+                    w - 5,
+                    &model.id,
+                    if active { MINT } else { SOFT },
+                );
             }
             if filtered.is_empty() {
                 put(f, x + 1, top + 4, w - 1, "没有匹配的模型", MUTED);
@@ -89,7 +132,9 @@ impl Setup<'_> {
                 x,
                 top + count as u16 + 5,
                 w,
-                if w >= 46 {
+                if models.chosen().is_some_and(|m| !m.efforts.is_empty()) {
+                    "↑↓ 选择   Enter 设置推理强度   Esc 返回"
+                } else if w >= 46 {
                     "↑↓ 选择   Enter 使用   Ctrl+U 清空   Esc 返回"
                 } else {
                     "↑↓ 选择   Enter 使用   Esc 返回"
