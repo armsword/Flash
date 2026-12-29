@@ -3,6 +3,7 @@ use ratatui::{Terminal, backend::TestBackend};
 
 fn wizard() -> Setup<'static> {
     Setup {
+        openai: None,
         current: None,
         standalone: false,
         index: 0,
@@ -93,5 +94,33 @@ fn pasted_model_filter_is_editable_and_never_submits_the_form() -> Result<()> {
     s.input(key(K::End))?;
     assert!(matches!(s.input(key(K::Enter))?, Action::Wait));
     assert_eq!(s.form.as_ref().unwrap().model.text(), "gamma");
+    Ok(())
+}
+
+#[test]
+fn openai_login_selects_a_managed_model_without_a_key_form() -> Result<()> {
+    let mut s = wizard();
+    s.input(key(K::Char('2')))?;
+    assert!(
+        screen(&s, 60, 18)
+            .replace(' ', "")
+            .contains("使用ChatGPT登录")
+    );
+    assert!(matches!(s.input(key(K::Enter))?, Action::Login));
+    s.models = Some(Models {
+        ids: vec!["account-model".into()],
+        query: String::new(),
+        selected: 0,
+    });
+    let Action::Save(profile) = s.input(key(K::Enter))? else {
+        panic!()
+    };
+    assert!(profile.auth() == Auth::ChatGpt);
+    assert_eq!(profile.config().model, "account-model");
+    s.input(key(K::Esc))?;
+    s.input(key(K::Down))?;
+    s.input(key(K::Enter))?;
+    assert!(s.form.is_some());
+    assert!(screen(&s, 60, 24).contains("API Key"));
     Ok(())
 }

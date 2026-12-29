@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::Value;
+use std::process::Command;
 use tempfile::tempdir;
 
 fn part(app: &Desktop, key: &str) -> String {

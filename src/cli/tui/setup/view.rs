@@ -1,4 +1,4 @@
-use super::{Field, Form, PROVIDERS, Setup, profile};
+use super::{Field, Form, OpenAi, PROVIDERS, Setup, profile};
 use crate::cli::tui::style::*;
 use ratatui::{
     Frame,
@@ -241,6 +241,48 @@ impl Setup<'_> {
                 "↑↓ 切换   Enter 继续   Ctrl+L 模型列表   Ctrl+S 完成   Esc 返回"
             };
             put(f, x, bottom + 2, w, hint, SOFT);
+        } else if let Some(auth) = self.openai {
+            let y = area.height.saturating_sub(11) / 2;
+            put(f, x, y, w, "连接 OpenAI", bold(TEXT));
+            for (index, (mode, title, hint)) in [
+                (
+                    OpenAi::Login,
+                    "使用 ChatGPT 登录",
+                    "在系统浏览器中授权，返回后选择模型",
+                ),
+                (OpenAi::Key, "使用 API Key", "连接 api.openai.com"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let row = y + 2 + index as u16 * 3;
+                let active = auth == mode;
+                if active {
+                    fill(f, Rect::new(x, row, w, 1), ACTIVE);
+                }
+                let label = format!(
+                    " {}  {}   {title}",
+                    if active { "›" } else { " " },
+                    index + 1
+                );
+                put(f, x, row, w, &label, bold(if active { MINT } else { TEXT }));
+                put(f, x + 7, row + 1, w - 7, hint, MUTED);
+            }
+            if !self.error.is_empty() {
+                put(f, x, y + 8, w, &self.error, RED);
+            }
+            if loading {
+                put(
+                    f,
+                    x,
+                    y + 10,
+                    w,
+                    "等待浏览器授权与模型列表…  Esc 取消",
+                    PEACH,
+                );
+            } else {
+                put(f, x, y + 10, w, "↑↓ 选择   Enter 继续   Esc 返回", SOFT);
+            }
         } else {
             let show_logo = !compact && w >= BRAND_WIDTH;
             if show_logo {
@@ -277,12 +319,17 @@ impl Setup<'_> {
                 ]);
                 rich(f, x, row, w, &line);
                 if w > 40 {
+                    let hint = if i == 1 {
+                        "ChatGPT 登录 · API Key"
+                    } else {
+                        p.hint
+                    };
                     put(
                         f,
-                        x + w - 2 - p.hint.width() as u16,
+                        x + w - 2 - hint.width() as u16,
                         row,
-                        p.hint.width() as u16,
-                        p.hint,
+                        hint.width() as u16,
+                        hint,
                         if active { TEXT } else { MUTED },
                     );
                 }

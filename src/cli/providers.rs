@@ -89,3 +89,21 @@ pub fn connection(
     };
     Profile::new(config, auth, None)
 }
+
+/// Called only with a URL already validated by the account adapter.
+pub fn open_login(url: &reqwest::Url) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let opener = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    let status = Command::new(opener)
+        .arg(url.as_str())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    ensure!(status.success(), "请检查系统默认浏览器");
+    Ok(())
+}

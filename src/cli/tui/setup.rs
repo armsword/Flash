@@ -163,7 +163,14 @@ impl Models {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenAi {
+    Login,
+    Key,
+}
+
 struct Setup<'a> {
+    openai: Option<OpenAi>,
     current: Option<&'a Profile>,
     standalone: bool,
     index: usize,
@@ -179,6 +186,7 @@ pub enum Choice {
 }
 
 enum Action {
+    Login,
     Wait,
     Back,
     Cancel,
@@ -225,7 +233,9 @@ impl Setup<'_> {
                 }
                 K::Enter => {
                     if let Some(id) = models.matches().get(models.selected) {
-                        let form = self.form.as_mut().unwrap();
+                        let Some(form) = self.form.as_mut() else {
+                            return Ok(Action::Save(Profile::chatgpt((*id).into())?));
+                        };
                         form.model = Editor::new(id);
                         form.select(Field::Submit);
                         self.models = None;
@@ -292,6 +302,23 @@ impl Setup<'_> {
                 },
                 _ => form.input(Event::Key(key)),
             }
+        } else if let Some(selected) = self.openai {
+            match key.code {
+                K::Esc => self.openai = None,
+                K::Up | K::Down | K::Tab | K::BackTab | K::Char('j' | 'k') => {
+                    self.openai = Some(if selected == OpenAi::Login {
+                        OpenAi::Key
+                    } else {
+                        OpenAi::Login
+                    })
+                }
+                K::Char('1') => return Ok(Action::Login),
+                K::Enter if selected == OpenAi::Login => return Ok(Action::Login),
+                K::Enter | K::Char('2') => {
+                    self.form = Some(Form::new(self.index, self.current, self.standalone));
+                }
+                _ => {}
+            }
         } else {
             match key.code {
                 K::Esc => return Ok(Action::Back),
@@ -301,7 +328,14 @@ impl Setup<'_> {
                     if let K::Char(c) = key.code {
                         self.index = (c as u8 - b'1') as usize;
                     }
-                    self.form = Some(Form::new(self.index, self.current, self.standalone));
+                    if self.index == 1 {
+                        let use_key = self.current.is_some_and(|p| {
+                            p.auth() != Auth::ChatGpt && provider(&p.config().base_url) == 1
+                        });
+                        self.openai = Some(if use_key { OpenAi::Key } else { OpenAi::Login });
+                    } else {
+                        self.form = Some(Form::new(self.index, self.current, self.standalone));
+                    }
                 }
                 _ => {}
             }
@@ -327,6 +361,7 @@ pub async fn configure(
             )
         });
     let mut state = Setup {
+        openai: None,
         current,
         index,
         standalone,
@@ -351,6 +386,17 @@ pub async fn configure(
                     Err(error) => state.error = format!("{error:#}"),
                 }
             }
+            Ok(Action::Login) => match login(screen, home, &state).await {
+                Ok(Some(ids)) => {
+                    state.models = Some(Models {
+                        ids,
+                        query: String::new(),
+                        selected: 0,
+                    })
+                }
+                Ok(None) => {}
+                Err(error) => state.error = format!("{error:#}"),
+            },
             Ok(Action::Discover(profile)) => {
                 let client = profile.connect(home)?;
                 let request = client.models();
@@ -375,6 +421,27 @@ pub async fn configure(
                 }
             }
             Err(error) => state.error = format!("{error:#}"),
+        }
+    }
+}
+
+async fn login(screen: &mut Screen, home: &Path, state: &Setup<'_>) -> Result<Option<Vec<String>>> {
+    let account = flash::model::codex::Codex::new(home)?;
+    let (cancel, stop) = tokio::sync::oneshot::channel();
+    let login = account.login(crate::cli::providers::open_login, stop);
+    tokio::pin!(login);
+    loop {
+        screen.draw(|f| state.draw(f, true))?;
+        tokio::select! {
+            result=&mut login=>return result,
+            event=screen.next()=>{
+                if matches!(event?, Event::Key(KeyEvent{code:K::Esc,..})
+                    | Event::Key(KeyEvent{code:K::Char('c'),modifiers:M::CONTROL,..})) {
+                    let _=cancel.send(());
+                    let _=tokio::time::timeout(std::time::Duration::from_secs(2),login).await;
+                    return Ok(None)
+                }
+            }
         }
     }
 }

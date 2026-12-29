@@ -18,7 +18,7 @@ use flash::{
 };
 use serde::Deserialize;
 use serde_json::json;
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Deserialize)]
@@ -133,17 +133,7 @@ impl Work {
                 }
             }
             Self::Login(account) => {
-                let list = account
-                    .login(
-                        |url| {
-                            let status =
-                                Command::new("/usr/bin/open").arg(url.as_str()).status()?;
-                            ensure!(status.success(), "请检查系统默认浏览器");
-                            Ok(())
-                        },
-                        stop,
-                    )
-                    .await?;
+                let list = account.login(super::providers::open_login, stop).await?;
                 Completion::Catalog(list)
             }
             Self::Logout(account) => {
