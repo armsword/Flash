@@ -152,7 +152,7 @@ impl Driver<'_> {
             let state = State::from(self.log.records())?;
             let action = state.next();
             match action {
-                Action::Pause(reason) => return self.pause(reason),
+                Action::Pause(reason) => return self.pause(reason.to_owned()),
                 Action::Finish => return self.commit(Event::Done),
                 Action::Request => {
                     if stalled(self.log.records(), state.tree) {

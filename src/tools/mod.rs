@@ -25,6 +25,7 @@ pub struct Call {
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
     pub read_only: bool,
+    pub stop_on_pass: bool,
     pub check: bool,
 }
 
@@ -322,10 +323,12 @@ mod tests {
     fn capabilities_are_enforced_even_if_the_model_ignores_the_schema() {
         let ask = Policy {
             read_only: true,
+            stop_on_pass: false,
             check: true,
         };
         let write = Policy {
             read_only: false,
+            stop_on_pass: false,
             check: true,
         };
         assert_eq!(definitions(ask).len(), 4);

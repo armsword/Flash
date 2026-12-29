@@ -90,7 +90,7 @@ fn event(item: &Item) -> serde_json::Value {
             omitted,
         } => json!({"type":"request","input_bytes":input_bytes,"omitted":omitted}),
         Event::Assistant { reply, elapsed_ms } => {
-            json!({"type":"assistant","elapsed_ms":elapsed_ms,"text":reply.text,"usage":reply.usage,
+            json!({"type":"assistant","elapsed_ms":elapsed_ms,"text":reply.text,"usage":reply.usage,"blocked":reply.blocked,
             "calls":reply.calls.iter().map(|c|json!({"id":c.id,"name":c.name,"target":target(c)})).collect::<Vec<_>>() })
         }
         Event::RequestFailed { message, transient } => {

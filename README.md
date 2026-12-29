@@ -112,8 +112,9 @@ on a third version.
   case-sensitive paths relative to the repository root. A directory includes
   its descendants. Exclusions win. There are no globs.
 - `--stop-on-pass` checks each edited batch and stops on the first pass.
-  Use it with a focused acceptance test. A passing check covers only what
-  the command tests.
+  Use it with a focused acceptance test. With `--structured`, the model
+  can report a blocker to pause the run. Only a passing check on an edited
+  batch finishes that repair. A passing check covers only what the command tests.
 - `--max-requests` defaults to 30, including retries. `--context-kib` defaults
   to 96 KiB of serialized messages, excluding tool definitions. Flash keeps
   the task and recent complete tool exchanges. Full receipts stay local.

@@ -35,6 +35,8 @@ pub struct Usage {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Response {
     pub text: String,
+    #[serde(default)]
+    pub blocked: bool,
     pub calls: Vec<Call>,
     pub usage: Option<Usage>,
     // Opaque provider state needed for multi-turn tool use. Never include

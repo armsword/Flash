@@ -139,7 +139,9 @@ pub fn steps(items: &[Item]) -> Vec<Step> {
                 }
                 (
                     "assistant",
-                    if calls.is_empty() {
+                    if reply.blocked {
+                        "Blocked".into()
+                    } else if calls.is_empty() {
                         "Response".into()
                     } else {
                         format!("{} tool calls", calls.len())

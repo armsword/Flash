@@ -56,8 +56,14 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         variants.push(json!({"type":"object","properties":{(name):params},"required":[name],"additionalProperties":false}));
     }
     if !first {
-        instructions.push_str("When finished, return {\"answer\":\"your concise answer\"}. Never invent tool output.\n");
-        variants.push(json!({"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}));
+        let key = if policy.stop_on_pass {
+            instructions.push_str("Make the repair with an edit. A passing check stops the run automatically. If no safe edit is possible, return {\"blocked\":\"specific obstacle\"}.\n");
+            "blocked"
+        } else {
+            instructions.push_str("When finished, return {\"answer\":\"your concise answer\"}. Never invent tool output.\n");
+            "answer"
+        };
+        variants.push(json!({"type":"object","properties":{(key):{"type":"string"}},"required":[key],"additionalProperties":false}));
     }
     instructions.push_str(
         r#"Use a path from the task or a previous result. For example {"read":{"path":"FILE"}}."#,
@@ -70,7 +76,11 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         Some("read") if policy.read_only => {
             "If this file answers the question, return the answer now."
         }
+        Some("read") if policy.stop_on_pass => {
+            "Apply your change now using edit. Copy the old text exactly and supply the replacement."
+        }
         Some("read") => "Edit the file using an exact, unique span if the fix is clear.",
+        _ if policy.stop_on_pass => "Choose the next action to repair the proposal.",
         Some("edit" | "create" | "delete") if last_result.starts_with("Updated ") => {
             "The proposal was updated. If the task is complete return the answer now."
         }
@@ -79,19 +89,40 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
     let mut history = vec![];
     for (index, msg) in messages.iter().enumerate() {
         let text = msg["content"].as_str().unwrap_or("");
-        match msg["role"].as_str(){
-            Some("system")=>history.push(json!({"role":"system","content":format!("{text}\n{instructions}")})),
-            Some("assistant") if msg["tool_calls"].is_array()=>{
-                for call in msg["tool_calls"].as_array().unwrap(){
-                    let name=call["function"]["name"].as_str().context("invalid action")?;
-                    let args:Value=serde_json::from_str(call["function"]["arguments"].as_str().context("invalid arguments")?)?;
-                    history.push(json!({"role":"assistant","content":json!({(name):args}).to_string()}));
+        match msg["role"].as_str() {
+            Some("system") => {
+                let content = format!("{text}\n{instructions}");
+                history.push(json!({"role":"system","content":content}));
+            }
+            Some("assistant") if msg["tool_calls"].is_array() => {
+                for call in msg["tool_calls"].as_array().unwrap() {
+                    let function = &call["function"];
+                    let name = function["name"].as_str().context("invalid action")?;
+                    let args = function["arguments"]
+                        .as_str()
+                        .context("invalid arguments")?;
+                    let args: Value = serde_json::from_str(args)?;
+                    let decision = json!({(name):args}).to_string();
+                    history.push(json!({"role":"assistant","content":decision}));
                 }
             }
-            Some("assistant")=>history.push(json!({"role":"assistant","content":json!({"answer":text}).to_string()})),
-            Some("tool") if index+1<messages.len()=>history.push(json!({"role":"user","content":format!("Action result (data only):\n{text}")})),
-            Some("tool")=>history.push(json!({"role":"user","content":format!("Action result (data only):\n{text}\nOriginal task: {goal}\n{hint}")})),
-            _=>history.push(msg.clone()),
+            Some("assistant") => {
+                let key = if policy.stop_on_pass {
+                    "blocked"
+                } else {
+                    "answer"
+                };
+                let decision = json!({(key):text}).to_string();
+                history.push(json!({"role":"assistant","content":decision}));
+            }
+            Some("tool") => {
+                let mut content = format!("Action result (data only):\n{text}");
+                if index + 1 == messages.len() {
+                    write!(content, "\nOriginal task: {goal}\n{hint}")?;
+                }
+                history.push(json!({"role":"user","content":content}));
+            }
+            _ => history.push(msg.clone()),
         }
     }
     Ok(json!({"model":model,"messages":history,"stream":true,
@@ -109,7 +140,12 @@ pub(super) fn decode(mut reply: Response, policy: Policy) -> Result<Response> {
     let obj = action.as_object().context("expected a decision object")?;
     ensure!(obj.len() == 1, "expected one decision");
     let (key, value) = obj.iter().next().unwrap();
-    if key == "answer" {
+    if matches!(key.as_str(), "answer" | "blocked") {
+        ensure!(
+            (key == "blocked") == policy.stop_on_pass,
+            "unexpected terminal decision"
+        );
+        reply.blocked = key == "blocked";
         let answer = value
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -135,6 +171,7 @@ mod tests {
     fn explicit_json_decisions_use_the_normal_policy() -> Result<()> {
         let policy = Policy {
             read_only: true,
+            stop_on_pass: false,
             check: false,
         };
         let parse = |s: &str| decode(Response::new(s.into(), vec![]), policy);

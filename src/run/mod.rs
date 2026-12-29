@@ -55,6 +55,7 @@ impl Spec {
     pub fn policy(&self) -> Policy {
         Policy {
             read_only: self.mode == Mode::Ask,
+            stop_on_pass: self.stop_on_pass,
             check: self.check.is_some(),
         }
     }
@@ -159,7 +160,7 @@ pub enum Action<'a> {
     Tool(&'a Call),
     Verify,
     Finish,
-    Pause(&'static str),
+    Pause(&'a str),
 }
 
 pub struct State<'a> {
@@ -291,9 +292,11 @@ impl<'a> State<'a> {
                 // After an explicit failed check the model may give up. The
                 // operator can resume that proposal without rerunning a check
                 // or losing the failed receipt.
-                if self.last_check.is_some_and(|check| !check.passed())
-                    && self.reply.is_some_and(|reply| reply.calls.is_empty())
-                {
+                if self.reply.is_some_and(|reply| {
+                    reply.blocked
+                        || (reply.calls.is_empty()
+                            && self.last_check.is_some_and(|check| !check.passed()))
+                }) {
                     self.reply = None;
                 }
                 self.paused = None;
@@ -339,6 +342,9 @@ impl<'a> State<'a> {
             };
         }
         if let Some(reply) = self.reply {
+            if reply.blocked {
+                return Action::Pause(&reply.text);
+            }
             if let Some(call) = reply.calls.get(self.answered) {
                 return Action::Tool(call);
             }

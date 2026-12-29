@@ -26,6 +26,8 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     let mut system = SYSTEM.to_owned();
     system.push_str(if spec.mode == Mode::Ask {
         "\nThis run is read-only. Answer with relevant paths and line numbers."
+    } else if spec.stop_on_pass {
+        "\nEdit only the proposal. Flash automatically checks edits and stops on a pass. Never claim the checkout changed."
     } else {
         "\nEdit only the proposal. Give a short final summary, risks and check results. Never claim the checkout changed."
     });
@@ -70,11 +72,14 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
                 let assistant = reply.message();
                 let mut bytes = size(&assistant)?;
                 let mut group = vec![assistant];
-                // A final answer without an automatic check can re-enter
-                // history only when a failed proposal was explicitly resumed.
+                // Keep the operator's resume decision next to the last reply.
                 if reply.calls.is_empty() && outputs.is_empty() {
-                    let resume = json!({"role":"user","content":
-                        "Continue after the failed check. Use the recorded failure to repair the proposal."});
+                    let instruction = if reply.blocked {
+                        "The operator resumed this task. Reassess the blocker and try another approach."
+                    } else {
+                        "Continue after the failed check. Use the recorded failure to repair the proposal."
+                    };
+                    let resume = json!({"role":"user","content":instruction});
                     bytes += size(&resume)?;
                     group.push(resume);
                 }

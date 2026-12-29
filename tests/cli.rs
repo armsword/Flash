@@ -928,3 +928,53 @@ fn loopback_stream_deadline_pauses_without_repeating_a_slow_generation() {
     );
     assert!(!f.json(&["show"]).to_string().contains("unfinished"));
 }
+
+#[test]
+fn loopback_structured_repair_stops_for_evidence_or_a_concrete_blocker() {
+    let f = Fixture::new();
+    fs::write(f.root.path().join("note"), "before").unwrap();
+    let (url, server) = serve(vec![
+        response(r#"{"read":{"path":"note"}}"#, &[]),
+        response(r#"{"blocked":"Need to inspect another path"}"#, &[]),
+        response(
+            r#"{"edit":{"path":"note","old":"before","new":"after"}}"#,
+            &[],
+        ),
+    ]);
+    let paused = f
+        .flash()
+        .args([
+            "run",
+            "fix note",
+            "--base-url",
+            &url,
+            "--model",
+            "fixture",
+            "--structured",
+            "--stop-on-pass",
+            "--check",
+            r#"test "$(cat note)" = after"#,
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(paused.status.code(), Some(2));
+    let run: Value = serde_json::from_slice(&paused.stdout).unwrap();
+    assert_eq!(run["paused"], "Need to inspect another path");
+    assert!(run["passed"].is_null());
+    assert_eq!(run["reported"], 2);
+    let resumed = f.json(&["resume", run["id"].as_str().unwrap()]);
+    assert_eq!(resumed["status"], "verified");
+    assert_eq!(resumed["requests"], 3);
+    let sent = server.join().unwrap();
+    for body in &sent[1..] {
+        let schema = body["response_format"]["json_schema"]["schema"].to_string();
+        assert!(!schema.contains("\"answer\""));
+        assert!(schema.contains("\"edit\"") && schema.contains("\"blocked\""));
+    }
+    assert!(
+        sent[2]["messages"]
+            .to_string()
+            .contains("Reassess the blocker")
+    );
+}
