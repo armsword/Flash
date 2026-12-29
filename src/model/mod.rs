@@ -1,5 +1,6 @@
 //! The model boundary is a complete assistant message. Partial text is for
 //! display only. No credentials or network clients are serialized.
+pub mod codex;
 mod structured;
 mod wire;
 use crate::tools::{Call, Policy, definitions};
