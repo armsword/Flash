@@ -100,7 +100,7 @@ impl Setup<'_> {
                 if field == Field::Submit {
                     let label = if self.standalone {
                         "保存设置"
-                    } else if form.temporary && !form.key.text().is_empty() {
+                    } else if form.temporary {
                         "开始对话"
                     } else {
                         "保存并开始"
@@ -263,6 +263,8 @@ impl Setup<'_> {
             }
             let hints = if self.standalone {
                 "↑↓ 选择   Enter 继续   Esc 退出"
+            } else if self.current.is_some() {
+                "↑↓ 选择   Enter 继续   Esc 返回对话"
             } else {
                 "↑↓ 选择   Enter 继续   Esc 稍后配置"
             };

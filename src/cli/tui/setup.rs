@@ -399,10 +399,16 @@ pub async fn configure(
         match action {
             Ok(Action::Wait) => {}
             Ok(Action::Back) => return Ok(None),
-            Ok(Action::Save(profile)) => match profile.save(home) {
-                Ok(()) => return Ok(Some(profile)),
-                Err(error) => state.error = format!("{error:#}"),
-            },
+            Ok(Action::Save(profile)) => {
+                // Storage applies to the whole configuration, including keyless local models.
+                if state.form.as_ref().is_some_and(|form| form.temporary) {
+                    return Ok(Some(profile));
+                }
+                match profile.save(home) {
+                    Ok(()) => return Ok(Some(profile)),
+                    Err(error) => state.error = format!("{error:#}"),
+                }
+            }
             Ok(Action::Discover(profile)) => {
                 let client = profile.client()?;
                 let request = client.models();

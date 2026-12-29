@@ -197,3 +197,26 @@ fn bare_flash_remembers_the_model_and_can_review_apply_and_undo() {
     assert_eq!(fs::read_to_string(&note).unwrap(), "before\n");
     t.quit();
 }
+
+#[test]
+fn temporary_local_model_does_not_overwrite_the_saved_configuration() {
+    let f = Fixture::new();
+    let mut t = Terminal::launch(&f);
+    t.see("选择模型服务");
+    t.send("3\rusual\r\r");
+    t.see("编程");
+    let path = f.home.path().join("settings/model.json");
+    let saved = fs::read(&path).unwrap();
+    t.send("/model\r");
+    t.see("切换模型服务");
+    t.send("3\rscratch\r\x1b[A ");
+    t.see("开始对话");
+    t.send("\r\r");
+    t.see("编程");
+    t.see("scratch");
+    t.quit();
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    let mut t = Terminal::launch(&f);
+    t.see("usual");
+    t.quit();
+}
