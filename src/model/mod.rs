@@ -194,12 +194,51 @@ impl Chat {
         policy: Policy,
         delta: &mut dyn FnMut(&str),
     ) -> Result<Response> {
-        let mut body = if self.config.structured {
+        let body = if self.config.structured {
             structured::request(&self.config.model, messages, policy)?
         } else {
             json!({"model":self.config.model,"stream":true,
             "stream_options":{"include_usage":true},"messages":messages,"tools":definitions(policy)})
         };
+        if self.config.structured {
+            let response = self.transmit(body, &mut |_| {}).await?;
+            structured::decode(response, policy)
+        } else {
+            self.transmit(body, delta).await
+        }
+    }
+
+    /// A conversation outside Git has no tools or repository context.
+    pub async fn talk(
+        &self,
+        history: &crate::run::Dialogue,
+        message: &str,
+        delta: &mut dyn FnMut(&str),
+    ) -> Result<Response> {
+        ensure!(
+            !message.trim().is_empty() && message.len() <= 16384,
+            "message must be 1..16384 bytes"
+        );
+        let mut messages = vec![
+            json!({"role":"system","content":"You are Flash. Reply in the user's language. No project is open. You cannot access files or tools. If needed, suggest /open followed by a Git checkout path."}),
+        ];
+        messages.extend(history.messages());
+        messages.push(json!({"role":"user","content":message}));
+        let body = json!({"model":self.config.model, "messages":messages,"stream":true});
+        let reply = tokio::time::timeout(
+            Duration::from_secs(self.config.request_timeout),
+            self.transmit(body, delta),
+        )
+        .await
+        .context("model request timed out")??;
+        ensure!(
+            reply.calls.is_empty(),
+            "unexpected tool request outside a project"
+        );
+        Ok(reply)
+    }
+
+    async fn transmit(&self, mut body: Value, delta: &mut dyn FnMut(&str)) -> Result<Response> {
         self.config.set_output_limit(&self.url, &mut body);
         let mut request = self.client.post(self.url.clone()).json(&body);
         if let Some(token) = &self.key {
@@ -220,11 +259,6 @@ impl Chat {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|s| s.starts_with("text/event-stream"));
         let mut wire = wire::Decoder::default();
-        let delta: &mut dyn FnMut(&str) = if self.config.structured {
-            &mut |_| {}
-        } else {
-            delta
-        };
         let mut total = 0;
         let mut json = vec![];
         while let Some(chunk) = reply.chunk().await.map_err(network)? {
@@ -242,12 +276,7 @@ impl Chat {
         if !is_stream {
             wire.json(&json, delta)?;
         }
-        let response = wire.finish(is_stream)?;
-        if self.config.structured {
-            structured::decode(response, policy)
-        } else {
-            Ok(response)
-        }
+        wire.finish(is_stream)
     }
 }
 

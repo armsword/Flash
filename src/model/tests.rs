@@ -186,3 +186,48 @@ fn output_limit_is_explicit_and_uses_the_provider_field() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn outside_a_project_chat_sends_pairs_without_any_tool_access() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut settings = config(&format!("http://{}", listener.local_addr()?));
+    settings.structured = true;
+    let server = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = listener.accept()?;
+        let mut reader = BufReader::new(&socket);
+        let mut header = String::new();
+        while !header.ends_with("\r\n\r\n") {
+            ensure!(reader.read_line(&mut header)? > 0, "early EOF");
+        }
+        let size = header
+            .lines()
+            .find_map(|s| s.strip_prefix("content-length: "))
+            .unwrap()
+            .parse()?;
+        let mut buf = vec![0; size];
+        reader.read_exact(&mut buf)?;
+        let data: Value = serde_json::from_slice(&buf)?;
+        assert!(data.get("tools").is_none() && data.get("response_format").is_none());
+        assert_eq!(data["messages"][1]["content"], "previous");
+        assert_eq!(data["messages"][2]["role"], "assistant");
+        assert_eq!(data["messages"][3]["content"], "new");
+        let reply =
+            json!({"choices":[{"message":{"content":"可以"},"finish_reason":"stop"}]}).to_string();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )?;
+        Ok(())
+    });
+    let mut history = crate::run::Dialogue::default();
+    history.remember("previous", "answer");
+    let mut streamed = String::new();
+    let response = Chat::new(settings, None)?
+        .talk(&history, "new", &mut |s| streamed.push_str(s))
+        .await?;
+    server.join().unwrap()?;
+    assert_eq!(response.text, "可以");
+    assert_eq!(response.text, streamed);
+    Ok(())
+}
