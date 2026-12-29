@@ -1,9 +1,10 @@
 mod api;
 mod changes;
+mod code;
 use super::{Desktop, Message, Sheet, library::name};
 use flash::profile::Auth;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde_json::json;
 
 fn icon(name: &str) -> Markup {
@@ -130,7 +131,26 @@ fn markdown(text: &str) -> Markup {
     // The model controls only text and built-in formatting. Disallow raw
     // HTML, links, image loading and attributes, including in nested blocks.
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let mut block = None::<(String, String)>;
     let events = Parser::new_ext(text, options).filter_map(|event| match event {
+        Event::Start(Tag::CodeBlock(kind)) => {
+            let language = match kind {
+                CodeBlockKind::Fenced(info) => info.into_string(),
+                CodeBlockKind::Indented => String::new(),
+            };
+            block = Some((language, String::new()));
+            None
+        }
+        Event::Text(part) if block.is_some() => {
+            block.as_mut()?.1.push_str(&part);
+            None
+        }
+        Event::End(TagEnd::CodeBlock) => {
+            let (language, text) = block.take()?;
+            Some(Event::Html(
+                code::block(&language, &text).into_string().into(),
+            ))
+        }
         Event::Html(s) | Event::InlineHtml(s) => Some(Event::Text(s)),
         Event::Start(Tag::Link { .. } | Tag::Image { .. })
         | Event::End(TagEnd::Image | TagEnd::Link) => None,

@@ -174,7 +174,9 @@
   }
 
   function copy(button) {
-    const text = button.closest("article").querySelector(".answer").innerText;
+    const source = button.closest(".snippet")?.querySelector("code");
+    const text = source ? source.textContent : button.closest("article").querySelector(".answer").innerText;
+    const active = document.activeElement;
     const field = document.createElement("textarea");
     field.value = text;
     field.style.position = "fixed";
@@ -183,10 +185,9 @@
     field.select();
     const copied = document.execCommand("copy");
     field.remove();
-    if (copied) {
-      button.textContent = "已复制";
-      setTimeout(() => { button.textContent = "复制"; }, 1500);
-    }
+    active?.focus({ preventScroll: true });
+    button.dataset.feedback = copied ? "已复制" : "请选中后按 ⌘C";
+    setTimeout(() => { delete button.dataset.feedback; }, 1500);
   }
 
   function click(e) {
