@@ -1,7 +1,7 @@
 //! A private run catalog per canonical checkout. No runtime data in .git.
 use crate::{
     run::{Direction, Event, Item, Log, Mode, Parent, Spec, State},
-    workspace::{Store, changed, digest, git_root},
+    workspace::{FilePlan, Outcome, Store, Tree, changed, digest, git_root},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -15,6 +15,15 @@ use std::{
 pub struct Project {
     pub root: PathBuf,
     pub store: Store,
+}
+
+#[derive(serde::Serialize)]
+pub struct Preview {
+    pub id: String,
+    pub direction: Direction,
+    pub recovering: bool,
+    pub ready: bool,
+    pub files: Vec<FilePlan>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -188,9 +197,7 @@ impl Project {
         self.create(spec)
     }
 
-    pub fn publish(&self, id: &str, direction: Direction) -> Result<()> {
-        let mut log = self.writer(id)?;
-        let state = State::from(log.records())?;
+    fn publication(&self, state: &State<'_>, direction: Direction) -> Result<(Tree, Tree, bool)> {
         ensure!(
             matches!(state.spec.mode, Mode::Propose | Mode::Verify) && state.done,
             "only complete coding proposals can be applied"
@@ -217,11 +224,33 @@ impl Project {
                 "write outside allowed paths: {path}"
             );
         }
-        let (from, to) = match direction {
-            Direction::Apply => (&base, &proposal),
-            Direction::Undo => (&proposal, &base),
-        };
-        self.store.publish(&self.root, from, to, recovering, || {
+        Ok(match direction {
+            Direction::Apply => (base, proposal, recovering),
+            Direction::Undo => (proposal, base, recovering),
+        })
+    }
+
+    pub fn preview(&self, id: &str, direction: Direction) -> Result<Preview> {
+        let items = self.read(id, None)?;
+        let (from, to, recovering) = self.publication(&State::from(&items)?, direction)?;
+        let files = self
+            .store
+            .preflight(&File::open(&self.root)?, &from, &to, recovering)?;
+        Ok(Preview {
+            id: id.into(),
+            direction,
+            recovering,
+            ready: files
+                .iter()
+                .all(|f| !matches!(f.outcome, Outcome::Conflict(_))),
+            files,
+        })
+    }
+
+    pub fn publish(&self, id: &str, direction: Direction) -> Result<()> {
+        let mut log = self.writer(id)?;
+        let (from, to, recovering) = self.publication(&State::from(log.records())?, direction)?;
+        self.store.publish(&self.root, &from, &to, recovering, || {
             log.append(Event::Publishing { direction })?;
             Ok(())
         })?;

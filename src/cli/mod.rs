@@ -95,9 +95,18 @@ enum Command {
         from: Option<usize>,
     },
     /// Accept a completed proposal if affected files are unchanged
-    Apply { id: String },
+    Apply(Publication),
     /// Reverse an applied proposal without touching unrelated files
-    Undo { id: String },
+    Undo(Publication),
+}
+
+#[derive(Args)]
+struct Publication {
+    /// Run ID or unique prefix
+    id: String,
+    /// List affected paths and conflicts without writing files
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Args)]
@@ -176,14 +185,23 @@ pub async fn run() -> Result<u8> {
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.output).await;
         }
-        Command::Apply { ref id } | Command::Undo { ref id } => {
-            let id = project.resolve(Some(id))?;
-            let apply = matches!(cli.command, Command::Apply { .. });
+        Command::Apply(ref args) | Command::Undo(ref args) => {
+            let id = project.resolve(Some(&args.id))?;
+            let apply = matches!(cli.command, Command::Apply(_));
             let direction = if apply {
                 Direction::Apply
             } else {
                 Direction::Undo
             };
+            if args.dry_run {
+                let preview = project.preview(&id, direction)?;
+                if cli.output.json {
+                    print_json(&preview)?;
+                } else {
+                    terminal::preview(&preview);
+                }
+                return Ok(if preview.ready { 0 } else { 2 });
+            }
             project.publish(&id, direction)?;
             let summary = project.summary(&id)?;
             if cli.output.json {

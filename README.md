@@ -92,6 +92,7 @@ Pick only the operations you need.
 | Try another approach from that revision | `flash fork ID --at N 'Keep the API and simplify the fix'` |
 | Continue a paused run with five additional requests | `flash resume ID --extra-requests 5` |
 | Add guidance without losing context | `flash resume ID --note 'Keep the public API'` |
+| Preview edits and conflicts | `flash apply ID --dry-run` or `flash undo ID --dry-run` |
 | Accept a completed proposal | `flash apply ID` |
 | Reverse that publication | `flash undo ID` |
 
@@ -109,6 +110,10 @@ tools and checks before adding a note, or start a fork.
 The web view links independent checks of the same snapshot from the 60
 most recent runs. A failed check hides the apply hint. Each result is
 specific to its own command. The original run keeps its own status.
+
+A dry run leaves the files, index and log untouched. With `--json`,
+inspect `ready` and `files`. A conflict returns exit code 2. Flash checks
+again when you apply or undo.
 
 `apply` also accepts a completed, explicitly unverified proposal. Review its
 status first. Flash checks all touched files for conflicts before writing.

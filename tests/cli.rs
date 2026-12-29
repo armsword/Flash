@@ -239,13 +239,43 @@ fn loopback_apply_and_undo_preserve_dirty_and_staged_work() {
     let id = run["id"].as_str().unwrap();
     assert_eq!(run["status"], "unverified");
     fs::write(root.join("local"), "other").unwrap();
+    let plan = fixture.json(&["apply", id, "--dry-run"]);
+    assert_eq!(plan["ready"], true);
+    assert_eq!(plan["direction"], "apply");
+    assert_eq!(
+        plan["files"][0],
+        json!({"action":"create","path":"new","status":"ready"})
+    );
+    assert_eq!(plan["files"][1]["action"], "update");
+    assert!(!root.join("new").exists());
+    assert_eq!(fs::read(root.join("tracked")).unwrap(), b"dirty");
     fs::write(root.join("tracked"), "drift").unwrap();
+    fs::write(root.join("new"), "another editor").unwrap();
+    let dry = fixture
+        .flash()
+        .args(["apply", id, "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(dry.status.code(), Some(2));
+    let conflicts: Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(conflicts["ready"], false);
+    assert_eq!(conflicts["files"][0]["status"], "conflict");
+    assert_eq!(conflicts["files"][1]["status"], "conflict");
+    assert_eq!(fixture.json(&["show", id])["run"], run);
+    assert_eq!(fs::read(root.join("new")).unwrap(), b"another editor");
+    fs::remove_file(root.join("new")).unwrap();
     let fail = fixture.flash().args(["apply", id]).output().unwrap();
     assert!(!fail.status.success());
     assert!(!root.join("new").exists());
     fs::write(root.join("tracked"), "dirty").unwrap();
     assert_eq!(fixture.json(&["apply", id])["status"], "applied");
     assert_eq!(fs::read(root.join("tracked")).unwrap(), b"fixed");
+    assert_eq!(fs::read(root.join("new")).unwrap(), b"extra");
+    let reverse = fixture.json(&["undo", id, "--dry-run"]);
+    assert_eq!(reverse["ready"], true);
+    assert_eq!(reverse["files"][0]["action"], "delete");
+    let human = fixture.run(&["undo", id, "--dry-run"]);
+    assert!(String::from_utf8_lossy(&human.stdout).contains("No files written."));
     assert_eq!(fs::read(root.join("new")).unwrap(), b"extra");
     fixture.run(&["undo", id]);
     assert_eq!(fs::read(root.join("tracked")).unwrap(), b"dirty");

@@ -1,8 +1,10 @@
 use flash::{
     diff::FileDiff,
+    project::Preview,
     review::{Review, Summary, target},
     run::{Event, Item, Mode, Observer},
     tools::{Call, clip},
+    workspace::Outcome,
 };
 use serde_json::json;
 use std::{
@@ -255,6 +257,19 @@ pub fn review(review: &Review) {
     for f in &review.files {
         println!("  +{} -{}  {}", f.added, f.removed, clean(&f.path));
     }
+}
+
+pub fn preview(plan: &Preview) {
+    println!("{:?} {}  ·  dry run", plan.direction, plan.id);
+    for file in &plan.files {
+        let status = match &file.outcome {
+            Outcome::Ready => "ready".into(),
+            Outcome::AlreadyWritten => "already written".into(),
+            Outcome::Conflict(reason) => format!("conflict · {}", clean(reason)),
+        };
+        println!("  {:<7} {}  ·  {status}", file.action, clean(&file.path));
+    }
+    println!("No files written.");
 }
 
 pub fn patch(files: &[FileDiff]) {
