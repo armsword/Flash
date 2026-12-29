@@ -3,16 +3,16 @@
 ## Process startup
 
 On one Apple Silicon Mac, both programs were native arm64 executables.
-Flash was built at `cdd2c2e` with Rust 1.94.1 and `cargo build --locked --release`.
+Flash was built at `f614010` in release mode with Rust 1.94.1.
 The installed Maka CLI reported 0.3.0. The benchmark used a temporary home
 and repository. It alternated launch order, discarded five warm-ups and
 sampled 51 launches per command. Times include process creation and exit.
 
 | Measurement | Flash | Maka |
 | --- | ---: | ---: |
-| Main executable, bytes | 4,343,632 | 259,252,000 |
-| `--version` median / p95, ms | 2.273 / 2.691 | 11.689 / 12.476 |
-| `run --help` median / p95, ms | 2.343 / 2.655 | 11.792 / 12.647 |
+| Main executable, bytes | 4,626,256 | 259,252,000 |
+| `--version` median / p95, ms | 2.120 / 2.497 | 10.827 / 11.213 |
+| `run --help` median / p95, ms | 2.195 / 2.360 | 10.947 / 11.361 |
 
 The binaries bundle different capabilities. These numbers cannot establish
 relative agent quality, prompt latency or task success. No existing Maka
@@ -28,8 +28,8 @@ cargo run --locked --example measure -- ./target/release/flash "$(command -v mak
 
 With a single offline demo run, replay at `cdd2c2e` took 17.687 ms median
 for `show --json` and 17.274 ms for `diff`. After
-skipping Git startup for known checkouts, the same benchmark measured
-2.724 ms and 2.695 ms respectively. Both made zero model requests.
+skipping Git startup for known checkouts, the same benchmark at `f614010`
+measured 2.671 ms and 2.607 ms respectively. Both made zero model requests.
 
 ## One complete headless turn
 
@@ -40,15 +40,15 @@ programs must return exactly `OK` and a newline. No model inference or tool
 use is involved. Initialization of the temporary Maka root is outside the
 timer. No host is started in advance. The CLI handles its normal lifecycle.
 
-The release binary at `706e284` and Maka 0.3.0 ran in alternating order on
+The release binary at `f614010` and Maka 0.3.0 ran in alternating order on
 the same Apple Silicon Mac. After two warm-ups per binary, the medians
 over eleven runs per binary were as follows.
 
 | From process launch | Flash | Maka |
 | --- | ---: | ---: |
-| Until the fixture received the task, ms | 26.348 | 295.526 |
-| Until the process exited, ms | 31.965 | 303.096 |
-| Task request body including tool definitions, bytes | 3,548 | 16,116 |
+| Until the fixture received the task, ms | 23.273 | 285.993 |
+| Until the process exited, ms | 28.871 | 293.514 |
+| Task request body including tool definitions, bytes | 3,551 | 16,116 |
 
 This measures the overhead of starting a new headless task in a tiny
 repository. An attached host, larger checkout or real inference can change
