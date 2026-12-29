@@ -1440,6 +1440,37 @@ fn loopback_fork_changes_models_without_sharing_the_previous_conversation() {
     assert!(native_requests[0]["tools"].is_array());
     assert_eq!(third["model"], "second");
     assert_eq!(third["tree"], second["tree"]);
+    let b = second["id"].as_str().unwrap();
+    let c = third["id"].as_str().unwrap();
+    let comparison = fixture.json(&["compare", id, b]);
+    assert_eq!(comparison["same_check_command"], true);
+    assert_eq!(comparison["left"], first);
+    assert_eq!(comparison["right"], second);
+    let patch = comparison["files"][0]["patch"].as_str().unwrap();
+    assert!(patch.contains("-first version") && patch.contains("+second version"));
+    assert!(!patch.contains("local drift"));
+    assert_eq!(fixture.json(&["compare", b, c])["files"], json!([]));
+    let checked = fixture.json(&["verify", b, "--check", "true"]);
+    let different = fixture.run(&["compare", b, checked["id"].as_str().unwrap()]);
+    assert!(String::from_utf8_lossy(&different.stdout).contains("no shared check"));
+    let unrelated = fixture.json(&[
+        "run",
+        "different checkout",
+        "--check",
+        "true",
+        "--check-first",
+        "--base-url",
+        &url,
+        "--model",
+        "unused",
+    ]);
+    let rejected = fixture
+        .flash()
+        .args(["compare", id, unrelated["id"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("same base"));
     assert_eq!(fixture.json(&["show", id])["run"], first);
     assert_eq!(fs::read_to_string(&file).unwrap(), "local drift");
 }

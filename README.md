@@ -90,6 +90,7 @@ Pick only the operations you need.
 | See a patch as it stood at step N | `flash diff ID --at N` |
 | Isolate the edits after step N through step M | `flash diff ID --from N --at M` |
 | Test that exact revision without a model | `flash verify ID --at N --check 'cargo test --locked'` |
+| Compare two proposals with a shared base | `flash compare LEFT_ID RIGHT_ID` |
 | Try another approach from that revision | `flash fork ID --at N 'Keep the API and simplify the fix'` |
 | Continue a paused run with five additional requests | `flash resume ID --extra-requests 5` |
 | Add guidance without losing context | `flash resume ID --note 'Keep the public API'` |
@@ -109,6 +110,11 @@ tool calls. The new provider can receive file contents, repository guidance
 and the check command. It receives no prior conversation or private provider
 state. Check `FLASH_API_KEY` before changing endpoints. A resume always
 uses the original provider.
+
+`compare` shows both verdicts, request counts and the patch from left
+to right. It flags missing or different check commands. For a fair test,
+use `verify` with the same command on both runs and compare the resulting
+IDs. Each comparison uses the frozen files and makes zero model calls.
 
 Use `resume --note` to guide a paused task. Read up to 4,096 bytes from
 stdin with `--note -`. Flash keeps the latest note in context and retains

@@ -103,6 +103,13 @@ enum Command {
     },
     /// Inspect a run and its tool output
     Show(Select),
+    /// Compare results and changes from two runs with the same base
+    Compare {
+        /// Run to compare from
+        left: String,
+        /// Run to compare to
+        right: String,
+    },
     /// Print a Git patch without changing the checkout
     Diff {
         #[command(flatten)]
@@ -360,6 +367,17 @@ pub async fn run() -> Result<u8> {
                 print_json(&review)?
             } else {
                 terminal::review(&review);
+            }
+        }
+        Command::Compare { left, right } => {
+            let result = project.compare_runs(
+                &project.resolve(Some(&left))?,
+                &project.resolve(Some(&right))?,
+            )?;
+            if cli.output.json {
+                print_json(&result)?;
+            } else {
+                terminal::comparison(&result);
             }
         }
         Command::Diff { select, from } => {

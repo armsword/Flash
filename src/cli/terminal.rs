@@ -1,7 +1,7 @@
 use flash::{
     diff::FileDiff,
     project::Preview,
-    review::{Review, Summary, target},
+    review::{Comparison, Review, Summary, target},
     run::{Event, Item, Mode, Observer},
     tools::{Call, clip},
     workspace::Outcome,
@@ -262,6 +262,32 @@ pub fn review(review: &Review) {
     }
     for f in &review.files {
         println!("  +{} -{}  {}", f.added, f.removed, clean(&f.path));
+    }
+}
+
+pub fn comparison(result: &Comparison) {
+    for (side, run) in [("From", &result.left), ("To", &result.right)] {
+        let check = match run.passed {
+            Some(true) => "passed",
+            Some(false) => "failed",
+            None => "no result",
+        };
+        println!(
+            "{side:<4}  {}  {}  ·  {}  ·  check {check}  ·  {} requests",
+            run.id,
+            clean(&run.model),
+            run.status,
+            run.requests,
+        );
+    }
+    if !result.same_check_command {
+        println!("The runs have no shared check command.");
+    }
+    if result.files.is_empty() {
+        println!("The snapshots are identical.");
+    } else {
+        println!();
+        patch(&result.files);
     }
 }
 

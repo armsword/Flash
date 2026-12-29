@@ -209,6 +209,14 @@ pub struct Review {
     pub files: Vec<FileDiff>,
 }
 
+#[derive(Serialize)]
+pub struct Comparison {
+    pub left: Summary,
+    pub right: Summary,
+    pub same_check_command: bool,
+    pub files: Vec<FileDiff>,
+}
+
 impl Project {
     pub fn summary(&self, id: &str) -> Result<Summary> {
         Summary::new(id, &self.read(id, None)?)
@@ -216,6 +224,28 @@ impl Project {
 
     pub fn review(&self, id: &str, at: Option<usize>) -> Result<Review> {
         self.compare(id, None, at)
+    }
+
+    /// Compare the proposals themselves. Loading both frozen revisions
+    /// keeps local work since capture out of the comparison.
+    pub fn compare_runs(&self, left: &str, right: &str) -> Result<Comparison> {
+        let left = self.summary(left)?;
+        let right = self.summary(right)?;
+        ensure!(
+            left.base == right.base,
+            "different starting snapshots; compare proposals with the same base"
+        );
+        let files = diff::between(
+            &self.store,
+            &self.store.load(&left.tree)?,
+            &self.store.load(&right.tree)?,
+        )?;
+        Ok(Comparison {
+            same_check_command: left.check.is_some() && left.check == right.check,
+            left,
+            right,
+            files,
+        })
     }
 
     /// The optional starting event affects the displayed patch only. Keep
