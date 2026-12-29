@@ -84,3 +84,44 @@ The same model supplied no native calls in the initial read-only trial.
 
 This single example is a smoke test. The model saw the test. No independent
 hidden suite or distribution of pass rates was measured.
+
+## Repair trials with independent checks
+
+The [Rust trial runner](../examples/trials.rs) creates three small Git
+repositories. The model can change only `src/lib.rs`. Each case has one
+visible assertion. Flash stops at the first passing edited batch. The runner
+verifies the original failing revision separately. It then runs the visible
+assertion and additional cases against the proposed revision via `verify`.
+The extra assertions are absent from the model's snapshot and messages.
+They are published here, so these are repeatable development tests, not a
+blind benchmark. An accepted trial also has to apply and undo successfully.
+
+The runner executes model-generated Rust with your OS privileges. Use an
+isolated machine and a fresh results path outside your checkout. The program
+exits with an error if any task fails. It keeps the evidence for inspection.
+
+```sh
+cargo build --locked --release
+export FLASH_BASE_URL=http://127.0.0.1:48731/v1
+export FLASH_MODEL=local-r1 FLASH_STRUCTURED=true FLASH_MAX_OUTPUT_TOKENS=512
+out="$(mktemp -d)/trials"
+cargo run --locked --example trials -- ./target/release/flash "$out"
+FLASH_HOME="$out/state" ./target/release/flash -C "$out/stock" runs
+```
+
+The trial at `706e284` used the same 7B model and server build as above,
+with `--reasoning off --reasoning-budget 0`, up to seven requests per task
+and a 512-token limit per response. The server used four CPU threads and
+one slot. Model decisions are sensitive to sampler settings, prompt caching
+and server versions.
+
+| Task | Additional cases | First run |
+| --- | --- | --- |
+| Remaining stock | Ordinary subtraction and integer extremes | Paused, 4 requests |
+| First Unicode scalar | Empty input, Chinese and emoji | Paused, 3 requests |
+| Page count | Empty, exact division and overflow | Paused, 3 requests |
+
+All three runs at `706e284` stopped after unsupported completion claims.
+None produced an acceptable patch. With no output cap in an earlier
+exploratory run, one generation on the stock task exceeded 300 seconds.
+That experiment was stopped and is excluded from the table.
