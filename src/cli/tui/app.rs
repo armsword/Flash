@@ -264,6 +264,14 @@ impl App {
             K::Char('o') if ctrl && !busy => return Intent::Send("/details".into()),
             K::Char('g') if ctrl && !busy => return Intent::Send("/diff".into()),
             K::BackTab if !busy => self.toggle(),
+            K::Home if ctrl => self.scroll = usize::MAX,
+            K::End if ctrl => self.scroll = 0,
+            K::Up if key.modifiers.contains(M::SHIFT) => {
+                self.scroll = self.scroll.saturating_add(1)
+            }
+            K::Down if key.modifiers.contains(M::SHIFT) => {
+                self.scroll = self.scroll.saturating_sub(1)
+            }
             K::PageUp => self.scroll = self.scroll.saturating_add(self.page.max(1)),
             K::PageDown => self.scroll = self.scroll.saturating_sub(self.page.max(1)),
             K::Up | K::Down if !menu.is_empty() => {
@@ -484,7 +492,7 @@ impl App {
                     self.execute(screen, Job::Demo(project), "").await?;
                 }
                 "help" => {
-                    let mut text="Enter 发送   Ctrl+J 换行   Shift+Tab 切换模式\n↑↓ 历史输入   PgUp / PgDn 翻页   Esc 中断   Ctrl+D 退出\n".to_string();
+                    let mut text="Enter 发送   Ctrl+J 换行   Shift+Tab 切换模式\n↑↓ 历史输入   Esc 中断   Ctrl+D 退出\nShift+↑↓ 逐行滚动   PgUp / PgDn 翻页   Ctrl+Home / End 首尾\n".to_string();
                     for &(key, hint) in COMMANDS {
                         text.push_str(&format!("\n{key:<10} {hint}"));
                     }

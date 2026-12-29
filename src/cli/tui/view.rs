@@ -3,6 +3,19 @@ use flash::run::Mode;
 use ratatui::{Frame, layout::Rect, text::Line};
 use unicode_width::UnicodeWidthStr;
 
+fn scroll_marker(f: &mut Frame<'_>, area: Rect, first: usize, total: usize) {
+    let height = usize::from(area.height);
+    if height < 2 || height >= total {
+        return;
+    }
+    let size = (height * height / total).max(1);
+    let top = (first * (height - size) + (total - height) / 2) / (total - height);
+    let color = if first + height < total { MINT } else { MUTED };
+    for row in top..top + size {
+        put(f, area.right() + 1, area.y + row as u16, 1, "▏", color);
+    }
+}
+
 impl App {
     fn header(&self, f: &mut Frame<'_>, x: u16, w: u16) {
         let name = self
@@ -126,7 +139,9 @@ impl App {
         }
         let rect = Rect::new(x + 2, 3, w - 4, bottom.saturating_sub(3));
         self.page = usize::from(rect.height.saturating_sub(1));
+        let mut can_scroll = false;
         if self.rows.is_empty() && self.busy.is_none() {
+            self.scroll = 0;
             if !suggestions {
                 self.welcome(f, rect);
             }
@@ -141,6 +156,8 @@ impl App {
             let start = rows
                 .len()
                 .saturating_sub(rect.height as usize + self.scroll);
+            can_scroll = rows.len() > usize::from(rect.height);
+            scroll_marker(f, rect, start, rows.len());
             for (i, line) in rows
                 .iter()
                 .skip(start)
@@ -191,6 +208,14 @@ impl App {
             }
         } else if menu.is_empty() {
             put(f, x + 2, top - 1, w - 4, &status.0, status.1);
+            if can_scroll && status.0.width() + 20 <= usize::from(w) {
+                let key = if self.scroll == 0 {
+                    "PgUp 回看"
+                } else {
+                    "PgDn 向下"
+                };
+                put(f, x + w - 11, top - 1, 9, key, MUTED);
+            }
         } else {
             let selected = self.choice % menu.len();
             let start = selected.saturating_sub(count.saturating_sub(1));

@@ -175,3 +175,34 @@ fn suggestions_follow_the_input_and_show_the_selected_position() -> Result<()> {
     assert!(matches!(app.input(key(K::Enter)),Intent::Send(s) if s=="/model"));
     Ok(())
 }
+
+#[test]
+fn scroll_keys_leave_input_intact_and_follow_new_output_again_at_the_end() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = app(tmp.path())?;
+    let mut term = Terminal::new(TestBackend::new(80, 24))?;
+    app.input(key(K::PageUp));
+    term.draw(|f| app.draw(f))?;
+    assert_eq!(app.scroll, 0);
+    app.editor = Editor::new("draft");
+    app.rows.push(Message::Note("line\n".repeat(64)));
+    term.draw(|f| app.draw(f))?;
+    assert!(
+        term.backend()
+            .buffer()
+            .content()
+            .iter()
+            .any(|c| c.symbol() == "▏")
+    );
+    app.input(Event::Key(KeyEvent::new(K::Up, M::SHIFT)));
+    assert_eq!(app.scroll, 1);
+    app.input(Event::Key(KeyEvent::new(K::Home, M::CONTROL)));
+    term.draw(|f| app.draw(f))?;
+    assert!(app.scroll > app.page);
+    app.input(Event::Key(KeyEvent::new(K::End, M::CONTROL)));
+    app.rows.push(Message::Note("new".into()));
+    term.draw(|f| app.draw(f))?;
+    assert_eq!(app.scroll, 0);
+    assert_eq!(app.editor.text(), "draft");
+    Ok(())
+}
