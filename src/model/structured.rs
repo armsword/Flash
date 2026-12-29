@@ -37,6 +37,10 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         if first && !matches!(name, "read" | "search" | "list") {
             continue;
         }
+        // A plan update should be followed by work on that plan.
+        if name == "plan" && last == Some("plan") {
+            continue;
+        }
         if name == "list" && last == Some("list") && !last_result.contains("continue with start=") {
             continue;
         }
@@ -72,6 +76,7 @@ pub(super) fn request(model: &str, messages: &[Value], policy: Policy) -> Result
         instructions.push_str(r#" To fix code use {"edit":{"path":"FILE","old":"exact old text","new":"replacement"}}."#);
     }
     let hint = match last {
+        Some("plan") => "Take the next concrete action in your plan.",
         Some("list" | "search") => "Now read the relevant file. Use its exact path.",
         Some("read") if policy.read_only => {
             "If this file answers the question, return the answer now."
@@ -167,6 +172,32 @@ pub(super) fn decode(mut reply: Response, policy: Policy) -> Result<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_plan_requires_progress_before_another_update() -> Result<()> {
+        let policy = Policy {
+            read_only: false,
+            check: true,
+            stop_on_pass: true,
+        };
+        let mut messages = vec![json!({"role":"system","content":"inspect"})];
+        for (action, expect_plan) in [
+            (r#"{"plan":{"steps":["repair"],"completed":0}}"#, false),
+            (r#"{"read":{"path":"src/lib.rs"}}"#, true),
+        ] {
+            messages.push(decode(Response::new(action.into(), vec![]), policy)?.message());
+            messages.push(json!({"role":"tool","content":"result"}));
+            let body = request("local", &messages, policy)?;
+            let variants = &body["response_format"]["json_schema"]["schema"]["oneOf"];
+            let found = variants
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["properties"]["plan"].is_object());
+            assert_eq!(found, expect_plan);
+        }
+        Ok(())
+    }
+
     #[test]
     fn explicit_json_decisions_use_the_normal_policy() -> Result<()> {
         let policy = Policy {
