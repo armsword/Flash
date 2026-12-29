@@ -270,6 +270,7 @@ impl Session<'_> {
             Tool::Edit { path, old, new } => {
                 ensure!(self.seen.contains(&path), "read the file before editing");
                 let file = self.tree.get(&path).context("file not found")?;
+                ensure!(file.size <= MAX_TEXT, "file exceeds 1 MiB");
                 let contents = text(self.store.get(&file.id)?)?;
                 if contents.is_empty() && old.is_empty() && !new.is_empty() {
                     return self.change(path, Some(new), file.mode);
@@ -474,6 +475,32 @@ mod tests {
         })?;
         assert_eq!(session.tree["x"].mode, 0o755);
         assert_eq!(session.tree["dir/a"].mode, 0o644);
+        Ok(())
+    }
+
+    #[test]
+    fn shrinking_a_large_file_cannot_bypass_the_edit_limit() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let bytes = format!("X{}", "y".repeat(MAX_TEXT));
+        let base = Tree::from([("large".into(), store.entry(bytes.as_bytes(), 0o644)?)]);
+        let mut session = Session {
+            store: &store,
+            scope: &Scope::default(),
+            base: &base,
+            tree: &mut base.clone(),
+            seen: &mut BTreeSet::new(),
+        };
+        session.read("large".into(), None, None)?;
+        let err = session
+            .execute(Tool::Edit {
+                path: "large".into(),
+                old: "X".into(),
+                new: String::new(),
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("1 MiB"));
+        assert_eq!(&base, session.tree);
         Ok(())
     }
 
