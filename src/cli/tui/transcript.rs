@@ -48,7 +48,7 @@ pub fn body(out: &mut Vec<Row>, text: &str, w: u16, color: Color) {
 pub fn answer(out: &mut Vec<Row>, text: &str, w: u16) {
     out.push(Line::default());
     out.push(Line::styled("◆  Flash", bold(MINT)));
-    body(out, text, w, TEXT);
+    super::markdown::render(out, text, w);
 }
 
 fn tool(name: &str) -> &str {

@@ -113,6 +113,9 @@ impl App {
                 .take(rect.height as usize)
                 .enumerate()
             {
+                if let Some(bg) = line.style.bg {
+                    fill(f, Rect::new(rect.x, rect.y + i as u16, rect.width, 1), bg);
+                }
                 rich(f, rect.x, rect.y + i as u16, rect.width, line);
             }
         }

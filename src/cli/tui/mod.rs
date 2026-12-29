@@ -2,6 +2,7 @@ mod app;
 mod check;
 mod editor;
 mod history;
+mod markdown;
 mod review;
 mod screen;
 mod setup;
