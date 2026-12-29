@@ -58,6 +58,32 @@ Stream progress separately. Count model requests and reported tokens.
 Freeze the model and endpoint across a resume. Resolve credentials only
 at execution time. A retry may cost another model request.
 
+### Choosing the next run
+
+The **base** is the input to publication and undo. The **start** is the
+first version available to this run. A fork can have a different start
+and still produce a complete patch against the original base.
+
+| Operation | Base | Files used next | Model context |
+| --- | --- | --- | --- |
+| `run` or `ask` | Captured working files | Base | New goal and optional selected source |
+| `resume` | Same base | Last durable revision | Same run, plus optional guidance |
+| `fork` | Parent base | Selected parent revision | New goal, no prior conversation or selected source |
+| `verify` | Parent base | Selected parent revision | No model |
+| `verify --current` | Fresh capture | Fresh capture plus the selected patch | No model |
+
+An operator-selected range counts as a read. It comes from the same
+immutable base as all other inputs. Drop the excerpt from the next prompt
+when the file changes. The original write policy still applies.
+
+A verification creates its own receipt. Rechecking a snapshot leaves the
+original result intact, even if another command fails. A fresh capture uses
+the same filters. Every path in the patch must still match both on disk and
+in the new base. This also catches files that Git has started ignoring.
+Later work outside the patch is part of the new base and survives undo.
+Comparing runs requires the same base. Comparing verdicts also requires
+checking whether the two commands match.
+
 ## 3. Acceptance is a separate operation
 
 Compute a patch from the base and the selected tree. Check all touched
