@@ -231,3 +231,32 @@ async fn outside_a_project_chat_sends_pairs_without_any_tool_access() -> Result<
     assert_eq!(response.text, streamed);
     Ok(())
 }
+
+#[tokio::test]
+async fn discovery_respects_custom_base_and_sends_no_prompt() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let config = config(&format!("http://{}/tenant/v1/", listener.local_addr()?));
+    let server = thread::spawn(move || -> Result<()> {
+        let (mut socket, _) = listener.accept()?;
+        let mut header = String::new();
+        let mut reader = BufReader::new(&socket);
+        while !header.ends_with("\r\n\r\n") {
+            ensure!(reader.read_line(&mut header)? > 0, "early EOF");
+        }
+        assert!(header.starts_with("GET /tenant/v1/models HTTP/1.1"));
+        assert!(header.contains("Bearer fake"));
+        let reply =
+            json!({"data":[{"id":"beta"},{"id":"alpha"},{"id":"beta"},{"id":"\u{1b}malformed"}]})
+                .to_string();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )?;
+        Ok(())
+    });
+    let ids = Chat::new(config, Some("fake".into()))?.models().await?;
+    server.join().unwrap()?;
+    assert_eq!(ids, ["alpha", "beta"]);
+    Ok(())
+}

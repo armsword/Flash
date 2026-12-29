@@ -208,6 +208,45 @@ impl Chat {
         }
     }
 
+    /// Query model IDs only when the user requests discovery. Never include
+    /// repository data or echo response bodies in configuration errors.
+    pub async fn models(&self) -> Result<Vec<String>> {
+        let url = self.url.join("../models")?;
+        let mut request = self.client.get(url).timeout(Duration::from_secs(10));
+        if let Some(token) = &self.key {
+            request = request.bearer_auth(token);
+        }
+        let mut reply = request.send().await.map_err(network)?;
+        ensure!(
+            reply.status().is_success(),
+            "HTTP {} · 可手动输入模型 ID",
+            reply.status()
+        );
+        let mut bytes = Vec::new();
+        while let Some(chunk) = reply.chunk().await.map_err(network)? {
+            ensure!(
+                bytes.len() + chunk.len() <= 2 * 1024 * 1024,
+                "模型列表超过 2 MiB"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        let value: Value = serde_json::from_slice(&bytes).context("无法解析模型列表")?;
+        let mut ids = value["data"]
+            .as_array()
+            .context("缺少 data 数组")?
+            .iter()
+            .filter_map(|entry| entry["id"].as_str())
+            .filter(|id| {
+                !id.trim().is_empty() && id.len() <= 512 && !id.chars().any(char::is_control)
+            })
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids.dedup();
+        ensure!(!ids.is_empty(), "服务未列出可用模型");
+        Ok(ids)
+    }
+
     /// A conversation outside Git has no tools or repository context.
     pub async fn talk(
         &self,
