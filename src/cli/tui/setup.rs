@@ -1,0 +1,432 @@
+mod view;
+
+use super::{editor::Editor, screen::Screen, style::single};
+use anyhow::{Context, Result, ensure};
+use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
+use flash::{
+    model::Config,
+    profile::{self, Auth, DEEPSEEK, OPENAI, Profile},
+};
+use std::{env, path::Path};
+
+const LOCAL: &str = "http://127.0.0.1:11434/v1";
+
+struct Provider {
+    title: &'static str,
+    hint: &'static str,
+    url: &'static str,
+    model: &'static str,
+}
+
+const PROVIDERS: [Provider; 4] = [
+    Provider {
+        title: "DeepSeek",
+        hint: "api.deepseek.com",
+        url: DEEPSEEK,
+        model: "deepseek-flash",
+    },
+    Provider {
+        title: "OpenAI",
+        hint: "api.openai.com",
+        url: OPENAI,
+        model: "gpt-5.4-mini",
+    },
+    Provider {
+        title: "本地模型",
+        hint: "Ollama · LM Studio",
+        url: LOCAL,
+        model: "",
+    },
+    Provider {
+        title: "自定义服务",
+        hint: "OpenAI 兼容接口",
+        url: "",
+        model: "",
+    },
+];
+
+fn provider(url: &str) -> usize {
+    match url.trim_end_matches('/') {
+        DEEPSEEK => 0,
+        OPENAI => 1,
+        s if s.starts_with("http://localhost:")
+            || s.starts_with("http://127.0.0.1:")
+            || s.starts_with("http://[::1]:") =>
+        {
+            2
+        }
+        _ => 3,
+    }
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Field {
+    Url,
+    Key,
+    Model,
+    Format,
+    Storage,
+    Submit,
+}
+
+struct Form {
+    url: Editor,
+    model: Editor,
+    key: Editor,
+    fields: Vec<Field>,
+    selected: usize,
+    replace: bool,
+    structured: bool,
+    temporary: bool,
+    reuse: bool,
+}
+
+impl Form {
+    fn new(index: usize, current: Option<&Profile>, standalone: bool) -> Self {
+        let preset = &PROVIDERS[index];
+        let mut url = preset.url.to_string();
+        let mut model = preset.model.to_string();
+        let mut structured = false;
+        let mut reuse = false;
+        if let Some(old) = current.filter(|p| provider(&p.config().base_url) == index) {
+            url.clone_from(&old.config().base_url);
+            model.clone_from(&old.config().model);
+            structured = old.config().structured;
+            reuse = old.auth() != Auth::None;
+        } else if current.is_none() {
+            let base = env::var("FLASH_BASE_URL").ok();
+            if base.as_ref().is_none_or(|s| provider(s) == index) {
+                if let Some(base) = base.filter(|s| index >= 2 && !s.contains(['@', '?', '#'])) {
+                    url = base;
+                }
+                if let Ok(id) = env::var("FLASH_MODEL") {
+                    model = id;
+                }
+                structured = matches!(env::var("FLASH_STRUCTURED").as_deref(), Ok("true" | "1"));
+            }
+        }
+        let mut fields = vec![];
+        if index >= 2 {
+            fields.push(Field::Url);
+        }
+        if index != 2 {
+            fields.push(Field::Key);
+        }
+        fields.push(Field::Model);
+        if index == 2 {
+            fields.push(Field::Key);
+        }
+        fields.push(Field::Format);
+        if !standalone {
+            fields.push(Field::Storage);
+        }
+        fields.push(Field::Submit);
+        Self {
+            url: Editor::new(&url),
+            model: Editor::new(&model),
+            key: Editor::default(),
+            fields,
+            selected: 0,
+            replace: true,
+            structured,
+            temporary: !standalone && reuse && current.is_some_and(|p| p.auth() == Auth::Session),
+            reuse,
+        }
+    }
+    fn focus(&self) -> Field {
+        self.fields[self.selected]
+    }
+    fn select(&mut self, field: Field) {
+        if let Some(i) = self.fields.iter().position(|f| *f == field) {
+            self.selected = i;
+            self.replace = true;
+        }
+    }
+    fn config(&self, discovery: bool) -> Config {
+        Config {
+            base_url: self.url.text().trim().trim_end_matches('/').to_owned(),
+            model: if discovery {
+                "_".into()
+            } else {
+                self.model.text().trim().to_owned()
+            },
+            structured: self.structured,
+            request_timeout: flash::model::default_request_timeout(),
+            max_output_tokens: env::var("FLASH_MAX_OUTPUT_TOKENS")
+                .ok()
+                .and_then(|s| s.parse().ok()),
+        }
+    }
+    fn connection(&self, old: Option<&Profile>, discovery: bool) -> Result<Profile> {
+        let config = self.config(discovery);
+        ensure!(!config.base_url.is_empty(), "请先填写 API 地址");
+        ensure!(
+            !config.model.is_empty(),
+            "请输入模型 ID，或按 Ctrl+L 获取列表"
+        );
+        ensure!(
+            !config.base_url.ends_with("/chat/completions"),
+            "地址只需填到 /v1 或服务根地址"
+        );
+        if self.reuse {
+            return old.context("请重新填写密钥")?.with_model(config);
+        }
+        let key = self.key.text().trim();
+        if !key.is_empty() {
+            return Profile::new(
+                config,
+                if self.temporary {
+                    Auth::Session
+                } else {
+                    Auth::Saved
+                },
+                Some(key.into()),
+            );
+        }
+        let auth = if profile::environment(&config).is_some() {
+            Auth::Environment
+        } else {
+            Auth::None
+        };
+        Profile::new(config, auth, None)
+    }
+
+    fn input(&mut self, event: Event) {
+        let field = self.focus();
+        let editor = match field {
+            Field::Key => &mut self.key,
+            Field::Url => &mut self.url,
+            Field::Model => &mut self.model,
+            _ => return,
+        };
+        let overwrite = matches!(&event, Event::Paste(_))
+            || matches!(&event, Event::Key(k) if matches!(k.code,K::Char(_)) && !k.modifiers.intersects(M::CONTROL|M::ALT));
+        let change = overwrite
+            || matches!(&event, Event::Key(k) if matches!(k.code,K::Delete|K::Backspace|K::Char('u'|'k'|'w')));
+        if change && field == Field::Key {
+            self.reuse = false;
+        }
+        if self.replace && overwrite {
+            *editor = Editor::default();
+        }
+        self.replace = false;
+        let before = (field == Field::Url).then(|| editor.text().to_owned());
+        match event {
+            Event::Paste(text) if text.len() <= 8192 => editor.insert(&single(text.trim())),
+            Event::Key(k) => editor.key(k),
+            _ => {}
+        }
+        if before.is_some_and(|s| s != editor.text()) {
+            self.key = Editor::default();
+            self.reuse = false;
+        }
+    }
+}
+
+struct Models {
+    ids: Vec<String>,
+    query: String,
+    selected: usize,
+}
+impl Models {
+    fn matches(&self) -> Vec<&str> {
+        let q = self.query.to_lowercase();
+        self.ids
+            .iter()
+            .filter(|s| s.to_lowercase().contains(&q))
+            .map(String::as_str)
+            .collect()
+    }
+}
+
+struct Setup<'a> {
+    current: Option<&'a Profile>,
+    standalone: bool,
+    index: usize,
+    form: Option<Form>,
+    models: Option<Models>,
+    error: String,
+}
+
+enum Action {
+    Wait,
+    Back,
+    Save(Profile),
+    Discover(Profile),
+}
+
+impl Setup<'_> {
+    fn input(&mut self, event: Event) -> Result<Action> {
+        if let Event::Paste(_) = event {
+            if let Some(form) = &mut self.form
+                && self.models.is_none()
+            {
+                form.input(event);
+                self.error.clear();
+            }
+            return Ok(Action::Wait);
+        }
+        let Event::Key(key) = event else {
+            return Ok(Action::Wait);
+        };
+        self.error.clear();
+        let ctrl = key.modifiers.contains(M::CONTROL);
+        if ctrl && matches!(key.code, K::Char('c' | 'd')) {
+            return Ok(Action::Back);
+        }
+        if let Some(models) = &mut self.models {
+            match key.code {
+                K::Esc => self.models = None,
+                K::Up => models.selected = models.selected.saturating_sub(1),
+                K::Down => {
+                    models.selected =
+                        (models.selected + 1).min(models.matches().len().saturating_sub(1))
+                }
+                K::Enter => {
+                    if let Some(id) = models.matches().get(models.selected) {
+                        let form = self.form.as_mut().unwrap();
+                        form.model = Editor::new(id);
+                        form.select(Field::Submit);
+                        self.models = None;
+                    }
+                }
+                K::Backspace => {
+                    models.query.pop();
+                    models.selected = 0;
+                }
+                K::Char(c) if !ctrl => {
+                    models.query.push(c);
+                    models.selected = 0;
+                }
+                _ => {}
+            }
+        } else if let Some(form) = &mut self.form {
+            let len = form.fields.len();
+            let field = form.focus();
+            match key.code {
+                K::Esc => self.form = None,
+                K::Up | K::BackTab => {
+                    form.selected = (form.selected + len - 1) % len;
+                    form.replace = true;
+                }
+                K::Down | K::Tab => {
+                    form.selected = (form.selected + 1) % len;
+                    form.replace = true;
+                }
+                K::Char('l') if ctrl => {
+                    return Ok(Action::Discover(form.connection(self.current, true)?));
+                }
+                K::Char('s') if ctrl => {
+                    return Ok(Action::Save(form.connection(self.current, false)?));
+                }
+                K::Left | K::Right | K::Char(' ') if field == Field::Format => {
+                    form.structured = !form.structured
+                }
+                K::Left | K::Right | K::Char(' ') if field == Field::Storage => {
+                    form.temporary = !form.temporary;
+                    if form.reuse
+                        && self
+                            .current
+                            .is_some_and(|p| matches!(p.auth(), Auth::Session | Auth::Saved))
+                    {
+                        form.reuse = false;
+                        self.error = "已切换保存方式，请重新输入密钥".into();
+                    }
+                }
+                K::Enter => match field {
+                    Field::Submit => {
+                        return Ok(Action::Save(form.connection(self.current, false)?));
+                    }
+                    Field::Model if form.model.text().trim().is_empty() => {
+                        return Ok(Action::Discover(form.connection(self.current, true)?));
+                    }
+                    Field::Model | Field::Format | Field::Storage => form.select(Field::Submit),
+                    _ => {
+                        if field == Field::Key {
+                            form.connection(self.current, true)?;
+                        }
+                        form.selected = (form.selected + 1) % len;
+                        form.replace = true;
+                    }
+                },
+                _ => form.input(Event::Key(key)),
+            }
+        } else {
+            match key.code {
+                K::Esc => return Ok(Action::Back),
+                K::Up | K::BackTab | K::Char('k') => self.index = (self.index + 3) % 4,
+                K::Down | K::Tab | K::Char('j') => self.index = (self.index + 1) % 4,
+                K::Enter | K::Char('1'..='4') => {
+                    if let K::Char(c) = key.code {
+                        self.index = (c as u8 - b'1') as usize;
+                    }
+                    self.form = Some(Form::new(self.index, self.current, self.standalone));
+                }
+                _ => {}
+            }
+        }
+        Ok(Action::Wait)
+    }
+}
+
+pub async fn configure(
+    screen: &mut Screen,
+    home: &Path,
+    current: Option<&Profile>,
+    error: String,
+    standalone: bool,
+) -> Result<Option<Profile>> {
+    let index = current
+        .map(|c| provider(&c.config().base_url))
+        .or_else(|| env::var("FLASH_BASE_URL").ok().as_deref().map(provider))
+        .unwrap_or_else(|| {
+            usize::from(
+                env::var_os("OPENAI_API_KEY").is_some()
+                    && env::var_os("DEEPSEEK_API_KEY").is_none(),
+            )
+        });
+    let mut state = Setup {
+        current,
+        index,
+        standalone,
+        form: None,
+        models: None,
+        error,
+    };
+    loop {
+        screen.draw(|f| state.draw(f, false))?;
+        let action = state.input(screen.next().await?);
+        match action {
+            Ok(Action::Wait) => {}
+            Ok(Action::Back) => return Ok(None),
+            Ok(Action::Save(profile)) => match profile.save(home) {
+                Ok(()) => return Ok(Some(profile)),
+                Err(error) => state.error = format!("{error:#}"),
+            },
+            Ok(Action::Discover(profile)) => {
+                let client = profile.client()?;
+                let request = client.models();
+                tokio::pin!(request);
+                loop {
+                    screen.draw(|f| state.draw(f, true))?;
+                    tokio::select! {
+                        result = &mut request => {
+                            match result {
+                                Ok(ids) => state.models=Some(Models {ids,query:String::new(),selected:0}),
+                                Err(error) => state.error=format!("{error:#}"),
+                            }
+                            break;
+                        }
+                        event = screen.next() => {
+                            if matches!(event?,Event::Key(KeyEvent {code:K::Esc|K::Char('c'),..})) { break; }
+                        }
+                    }
+                }
+            }
+            Err(error) => state.error = format!("{error:#}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,7 @@
 mod demo;
 mod task;
 mod terminal;
+mod tui;
 mod web;
 
 use anyhow::{Context, Result};
@@ -33,6 +34,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Configure the interactive model and credentials
+    Setup,
     /// Propose a change in a private snapshot
     Run {
         #[command(flatten)]
@@ -240,8 +243,12 @@ async fn watch(
 
 pub async fn run() -> Result<u8> {
     let cli = Cli::parse();
+    if matches!(cli.command, Command::Setup) {
+        return tui::setup(&home()?).await;
+    }
     let project = Project::open(&cli.directory, &home()?)?;
     match cli.command {
+        Command::Setup => unreachable!(),
         Command::Run { task, coding } => {
             let (spec, model) = task.prepare(&project, Some(coding))?;
             let (id, log) = project.create(spec)?;

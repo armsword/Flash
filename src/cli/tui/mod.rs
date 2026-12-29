@@ -1,0 +1,22 @@
+mod editor;
+mod screen;
+mod setup;
+mod style;
+
+use anyhow::Result;
+use flash::profile::Profile;
+use std::path::Path;
+
+pub async fn setup(home: &Path) -> Result<u8> {
+    let mut screen = screen::Screen::open()?;
+    let (current, error) = match Profile::load(home) {
+        Ok(profile) => (profile, String::new()),
+        Err(e) => (None, format!("{e:#}")),
+    };
+    let configured = setup::configure(&mut screen, home, current.as_ref(), error, true).await?;
+    drop(screen);
+    if let Some(profile) = configured {
+        println!("模型设置已保存 · {}", super::clean(&profile.config().model));
+    }
+    Ok(0)
+}

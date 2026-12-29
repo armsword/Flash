@@ -1,0 +1,282 @@
+use super::{Field, Form, PROVIDERS, Setup, profile};
+use crate::cli::tui::style::*;
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::Style,
+    text::{Line, Span},
+};
+use unicode_width::UnicodeWidthStr;
+
+fn field_name(field: Field) -> &'static str {
+    match field {
+        Field::Url => "API 地址",
+        Field::Model => "模型 ID",
+        Field::Key => "API Key",
+        Field::Format => "工具调用",
+        Field::Storage => "保存方式",
+        Field::Submit => "",
+    }
+}
+
+fn secret_hint(form: &Form, index: usize) -> String {
+    if form.reuse {
+        return "保留当前密钥 · 输入可替换".into();
+    }
+    if let Some(name) = profile::environment(&form.config(true)) {
+        return format!("使用 {name}");
+    }
+    if index >= 2 {
+        "可选 · 无需密钥可留空"
+    } else {
+        "粘贴密钥 · 输入已隐藏"
+    }
+    .into()
+}
+
+impl Setup<'_> {
+    pub(super) fn draw(&self, f: &mut Frame<'_>, loading: bool) {
+        if small(f, 14) {
+            return;
+        }
+        let area = f.area();
+        let w = (area.width - 4).min(66);
+        let x = (area.width - w) / 2;
+        let compact = area.height < 23;
+        let top = (area.height.saturating_sub(if compact { 14 } else { 22 })) / 2;
+        if let Some(models) = &self.models {
+            let filtered = models.matches();
+            put(f, x, top, w, "选择模型", bold(TEXT));
+            put(f, x, top + 2, w, &format!("›  {}▏", models.query), MINT);
+            let count = (area.height - top - 8).min(14) as usize;
+            let start = models.selected.saturating_sub(count - 1);
+            for (i, id) in filtered.iter().enumerate().skip(start).take(count) {
+                let y = top + 4 + (i - start) as u16;
+                let active = i == models.selected;
+                if active {
+                    fill(f, Rect::new(x, y, w, 1), ACTIVE);
+                    put(f, x + 1, y, 2, "›", bold(MINT));
+                }
+                put(f, x + 4, y, w - 5, id, if active { MINT } else { SOFT });
+            }
+            if filtered.is_empty() {
+                put(f, x + 1, top + 4, w - 1, "没有匹配的模型", MUTED);
+            }
+            put(
+                f,
+                x,
+                top + count as u16 + 5,
+                w,
+                "输入筛选   ↑↓ 选择   Enter 使用   Esc 返回",
+                SOFT,
+            );
+        } else if let Some(form) = &self.form {
+            let step = if compact { 1 } else { 2 };
+            let top = area.height.saturating_sub(if compact {
+                12
+            } else {
+                form.fields.len() as u16 * 2 + 7
+            }) / 2;
+            let y = top + if compact { 3 } else { 4 };
+            let name = PROVIDERS[self.index].title;
+            put(f, x, top, w, &format!("配置 {name}"), bold(TEXT));
+            if w >= 45 {
+                put(f, x + w - 7, top, 7, "02 / 02", MINT);
+            }
+            let label = if self.index < 2 {
+                form.url.text()
+            } else {
+                "OpenAI Chat Completions"
+            };
+            put(f, x, top + 1, w, label, MUTED);
+            for (i, &field) in form.fields.iter().enumerate() {
+                let row = y + i as u16 * step;
+                let focus = field == form.focus() && !loading;
+                let fg = if focus { MINT } else { SOFT };
+                if focus {
+                    fill(f, Rect::new(x, row, w, 1), ACTIVE);
+                    put(f, x + 1, row, 1, "›", bold(MINT));
+                }
+                if field == Field::Submit {
+                    let label = if self.standalone {
+                        "保存设置"
+                    } else if form.temporary && !form.key.text().is_empty() {
+                        "开始对话"
+                    } else {
+                        "保存并开始"
+                    };
+                    put(
+                        f,
+                        x + 4,
+                        row,
+                        w - 4,
+                        &format!("{label}  →"),
+                        bold(if focus { MINT } else { TEXT }),
+                    );
+                    continue;
+                }
+                put(
+                    f,
+                    x + if w < 46 { 2 } else { 4 },
+                    row,
+                    9,
+                    field_name(field),
+                    fg,
+                );
+                let indent = if w < 46 { 11 } else { 15 };
+                let left = x + indent;
+                let len = w - indent - u16::from(w >= 46);
+                let editor = match field {
+                    Field::Model => Some(&form.model),
+                    Field::Key => Some(&form.key),
+                    Field::Url => Some(&form.url),
+                    _ => None,
+                };
+                if let Some(input) = editor {
+                    let (mut value, pos) = if (!focus || form.replace) && field != Field::Key {
+                        (
+                            input.text().to_owned(),
+                            (input.text().width() as u16).min(len - 1),
+                        )
+                    } else {
+                        input.field(len, field == Field::Key)
+                    };
+                    let empty = value.is_empty();
+                    if empty {
+                        value = match field {
+                            Field::Key => secret_hint(form, self.index),
+                            Field::Model => "输入 ID 或按 Ctrl+L".into(),
+                            Field::Url => "https://…/v1".into(),
+                            _ => String::new(),
+                        };
+                    }
+                    let ink = if empty { MUTED } else { TEXT };
+                    let style = if focus && form.replace && !empty {
+                        Style::new().fg(BG).bg(MINT)
+                    } else {
+                        Style::new().fg(ink)
+                    };
+                    put(f, left, row, len, &value, style);
+                    if focus {
+                        f.set_cursor_position((left + pos, row));
+                    }
+                } else {
+                    let value = if field == Field::Format {
+                        if form.structured {
+                            "JSON Schema"
+                        } else {
+                            "原生工具"
+                        }
+                    } else if form.temporary {
+                        "仅本次使用"
+                    } else if cfg!(target_os = "macos") {
+                        "macOS 钥匙串"
+                    } else {
+                        "本机明文文件 · 0600"
+                    };
+                    let text = if focus {
+                        format!("‹ {value} ›")
+                    } else {
+                        value.into()
+                    };
+                    put(f, left, row, len, &text, TEXT);
+                }
+            }
+            let note = if loading {
+                "正在获取可用模型…   Esc 取消"
+            } else if !self.error.is_empty() {
+                &self.error
+            } else {
+                match form.focus() {
+                    Field::Key if self.standalone && cfg!(target_os = "macos") => {
+                        "输入的密钥将存入 macOS 钥匙串。"
+                    }
+                    Field::Key if self.standalone => "输入的密钥会以明文存入权限为 0600 的文件。",
+                    Field::Key => "环境变量不会写入配置。手动输入可选仅本次使用。",
+                    Field::Url => "只填基础地址，如 https://…/v1",
+                    Field::Format => "← → 切换。仅在模型不支持原生工具时选择 JSON。",
+                    Field::Storage => "← → 切换。仅本次使用不会覆盖已有配置。",
+                    Field::Model => "Ctrl+L 获取列表。输入会替换选中的内容。",
+                    Field::Submit => "发送消息时才会调用模型。",
+                }
+            };
+            let bottom = y + form.fields.len() as u16 * step;
+            put(
+                f,
+                x,
+                bottom,
+                w,
+                note,
+                if self.error.is_empty() { PEACH } else { RED },
+            );
+            let hint = if w < 62 {
+                "↑↓ 移动   Enter 确认   Esc 返回"
+            } else {
+                "↑↓ 切换   Enter 继续   Ctrl+L 模型列表   Ctrl+S 完成   Esc 返回"
+            };
+            put(f, x, bottom + 2, w, hint, SOFT);
+        } else {
+            let show_logo = !compact && w >= 46;
+            if show_logo {
+                brand(f, x, top);
+            } else {
+                put(f, x, top, w, "ϟ  FLASH", bold(MINT));
+            }
+            let y = top + if show_logo { 7 } else { 2 };
+            let heading = if self.current.is_some() {
+                "切换模型服务"
+            } else {
+                "选择模型服务"
+            };
+            put(f, x, y, w, heading, bold(TEXT));
+            put(f, x + w - 7, y, 7, "01 / 02", MINT);
+            if !compact {
+                put(
+                    f,
+                    x,
+                    y + 1,
+                    w,
+                    "连接模型后，就可以提问或交给 Flash 一项任务。",
+                    SOFT,
+                );
+            }
+            let y = y + if compact { 2 } else { 4 };
+            let step = if area.height < 16 { 1 } else { 2 };
+            for (i, p) in PROVIDERS.iter().enumerate() {
+                let row = y + i as u16 * step;
+                let active = i == self.index;
+                if active {
+                    fill(f, Rect::new(x, row, w, 1), ACTIVE);
+                }
+                let line = Line::from(vec![
+                    Span::styled(if active { " ›  " } else { "    " }, bold(MINT)),
+                    Span::styled(
+                        format!("{}   ", i + 1),
+                        Style::new().fg(if active { MINT } else { MUTED }),
+                    ),
+                    Span::styled(p.title, bold(if active { MINT } else { TEXT })),
+                ]);
+                rich(f, x, row, w, &line);
+                if w > 40 {
+                    put(
+                        f,
+                        x + w - 2 - p.hint.width() as u16,
+                        row,
+                        p.hint.width() as u16,
+                        p.hint,
+                        if active { TEXT } else { MUTED },
+                    );
+                }
+            }
+            let hints = if self.standalone {
+                "↑↓ 选择   Enter 继续   Esc 退出"
+            } else {
+                "↑↓ 选择   Enter 继续   Esc 稍后配置"
+            };
+            put(f, x, y + 4 * step, w, hints, SOFT);
+            if !self.error.is_empty() {
+                put(f, x, y + 4 * step + 1, w, &self.error, RED);
+            }
+        }
+    }
+}
