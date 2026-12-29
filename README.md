@@ -69,6 +69,19 @@ The tool set is fixed. It covers file listing, literal search, reading,
 planning, diff, edit, create, delete and the operator's check. Flash loads
 no plugins. An edit requires a previous read and a unique text match.
 
+When you know where to look, send the relevant lines in the first request.
+
+```sh
+flash ask --focus src/tools/mod.rs:267-322 'How do edit and delete check file size?'
+```
+
+`ask` and `run` accept one `--focus FILE:LINE` or `--focus FILE:START-END`.
+Line numbers start at one and include both ends. The selection uses the
+initial snapshot, counts as a read of that file and consumes context space.
+It can contain up to 200 lines and 8 KiB. Flash drops the excerpt when the
+file changes. Forks start without it. The model can still read other files.
+Use `--exclude` to omit paths and `--allow-write` to limit edits.
+
 ## Review and accept
 
 The run prints a 12-character ID. An unambiguous prefix of four or more

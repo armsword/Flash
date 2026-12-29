@@ -4,6 +4,7 @@ use flash::{
     model::{Chat, Config},
     project::Project,
     run::{Mode, Spec},
+    tools::Focus,
     workspace::Scope,
 };
 use std::{
@@ -27,6 +28,9 @@ pub struct Task {
     /// Use a JSON Schema action per turn for servers without native tool calls
     #[arg(long, env = "FLASH_STRUCTURED")]
     structured: bool,
+    /// Send these snapshot lines up front. Counts as a read, up to 200 lines and 8 KiB
+    #[arg(long, value_name = "FILE:START-END")]
+    focus: Option<Focus>,
     /// Omit a repository-relative file or directory before reading it (repeatable)
     #[arg(long, value_name = "PATH")]
     exclude: Vec<String>,
@@ -107,7 +111,7 @@ impl Task {
             base: String::new(),
             start: String::new(),
             skipped: 0,
-            focus: None,
+            focus: self.focus,
             scope: Scope {
                 exclude: self.exclude,
                 allow_write: coding.allow_write,

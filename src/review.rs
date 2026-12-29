@@ -27,6 +27,8 @@ pub struct Summary {
     pub reported: usize,
     pub tools: usize,
     pub inspected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
     pub skipped: usize,
     pub allow_write: Vec<String>,
     pub check: Option<String>,
@@ -62,6 +64,7 @@ impl Summary {
             reported: state.reported,
             usage: state.usage,
             inspected: state.inspected,
+            focus: spec.focus.as_ref().map(ToString::to_string),
             tools: items
                 .iter()
                 .filter(|item| matches!(&item.event,Event::Result{output} if output.id.is_some()))
@@ -118,6 +121,9 @@ pub fn steps(items: &[Item]) -> Vec<Step> {
             Event::Started { spec } => {
                 command = spec.check.as_deref().unwrap_or_default();
                 row.tree = Some(spec.start.clone());
+                if let Some(focus) = &spec.focus {
+                    row.detail = format!("Selected source: {focus}\nSnapshot {}", spec.start);
+                }
                 ("start", spec.goal.clone())
             }
             Event::Request {

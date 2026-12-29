@@ -39,6 +39,9 @@ pub fn header(s: &Summary) {
         eprintln!("  {note}");
     }
     eprintln!("  {}\n", clean(&s.goal));
+    if let Some(focus) = &s.focus {
+        eprintln!("  Selected source: {}", clean(focus));
+    }
     if !s.allow_write.is_empty() {
         eprintln!("  Writable paths: {}", clean(&s.allow_write.join(", ")));
     }

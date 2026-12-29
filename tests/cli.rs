@@ -583,6 +583,98 @@ fn loopback_text_claims_are_not_repository_evidence() {
 }
 
 #[test]
+fn loopback_focused_tasks_send_only_selected_lines_and_forks_start_fresh() {
+    let f = Fixture::new();
+    let file = f.root.path().join("note");
+    fs::write(&file, "above selection\nchosen source\nbelow selection\n").unwrap();
+    let (url, server) = serve(vec![
+        response("line two", &[]),
+        response("new task", &[]),
+        response(
+            r#"{"edit":{"path":"note","old":"chosen source","new":"changed"}}"#,
+            &[],
+        ),
+    ]);
+    let ask = f.json(&[
+        "ask",
+        "describe",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--focus",
+        "note:2",
+    ]);
+    assert_eq!(ask["status"], "answered");
+    assert_eq!(ask["tools"], 0);
+    assert_eq!(ask["focus"], "note:2");
+    let fork = f.json(&["fork", ask["id"].as_str().unwrap(), "another question"]);
+    assert!(fork.get("focus").is_none());
+    assert_eq!(fork["status"], "uninspected");
+    let patch = f.json(&[
+        "run",
+        "change",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--structured",
+        "--focus",
+        "note:2-3",
+        "--stop-on-pass",
+        "--check",
+        "grep -q changed note",
+        "--max-requests",
+        "1",
+    ]);
+    assert_eq!(patch["status"], "verified");
+    assert_eq!(patch["requests"], 1);
+    assert_eq!(patch["tools"], 1);
+    let requests = server.join().unwrap();
+    let body = |i: usize| requests[i]["messages"].to_string();
+    assert!(body(0).contains("chosen source"));
+    assert!(!body(0).contains("above selection") && !body(0).contains("below selection"));
+    assert!(!body(1).contains("chosen source"));
+    assert!(body(2).contains("chosen source") && body(2).contains("below selection"));
+    assert!(!body(2).contains("above selection"));
+    assert!(
+        requests[2]["response_format"]["json_schema"]["schema"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["properties"]["edit"].is_object())
+    );
+    assert!(fs::read_to_string(file).unwrap().contains("chosen source"));
+}
+
+#[test]
+fn focus_rejects_excluded_and_missing_ranges_before_creating_a_run() {
+    let f = Fixture::new();
+    fs::write(f.root.path().join("file"), "one line").unwrap();
+    for args in [
+        vec!["--focus", "file:1", "--exclude", "file"],
+        vec!["--focus", "file:2"],
+    ] {
+        let out = f
+            .flash()
+            .args([
+                "ask",
+                "inspect",
+                "--model",
+                "test",
+                "--base-url",
+                "http://127.0.0.1:0",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8(out.stderr).unwrap().contains("focus"));
+    }
+    assert_eq!(f.json(&["runs"]), serde_json::json!([]));
+}
+
+#[test]
 fn loopback_structured_mode_honors_the_same_edit_and_check_contract() {
     let f = Fixture::new();
     fs::write(f.root.path().join("note"), "before").unwrap();
