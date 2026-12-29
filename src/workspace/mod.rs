@@ -2,7 +2,7 @@
 mod checkout;
 mod publish;
 mod scope;
-pub use checkout::git_root;
+pub use checkout::{git_root, path_candidates};
 pub use publish::{FilePlan, Outcome};
 pub use scope::Scope;
 

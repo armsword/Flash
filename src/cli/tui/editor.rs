@@ -19,6 +19,26 @@ impl Editor {
             pos: text.len(),
         }
     }
+    pub fn mention(&self) -> Option<&str> {
+        if self.pos != self.value.len() || self.value.starts_with('/') {
+            return None;
+        }
+        let word = self.value[..self.pos].rsplit(char::is_whitespace).next()?;
+        word.strip_prefix('@').filter(|s| !s.contains(['"', ':']))
+    }
+
+    pub fn complete_mention(&mut self, path: &str) {
+        if let Some(prefix) = self.mention() {
+            let start = self.pos - prefix.len();
+            self.remove_to(start);
+            if path.contains(char::is_whitespace) {
+                self.insert(&format!("\"{path}\" "));
+            } else {
+                self.insert(&format!("{path} "));
+            }
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.value
     }

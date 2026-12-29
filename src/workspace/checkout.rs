@@ -46,6 +46,30 @@ pub fn git_root(dir: &Path) -> Result<PathBuf> {
     Ok(fs::canonicalize(OsString::from_vec(path))?)
 }
 
+/// Candidate names only. Capture still validates every path against the
+/// checkout before any contents can enter a model request.
+pub fn path_candidates(root: &Path) -> Result<Vec<String>> {
+    let names = output(
+        root,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )?;
+    let mut paths = names
+        .split(|b| *b == 0)
+        .filter_map(|raw| std::str::from_utf8(raw).ok())
+        .filter(|name| allowed(name))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
+}
+
 pub(super) enum Node {
     Missing,
     Special,

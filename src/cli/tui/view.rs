@@ -79,12 +79,17 @@ impl App {
         let rows = (lines.len().min((area.height / 4).min(7) as usize)) as u16;
         let top = footer - rows - 2;
         let menu = self.menu();
-        let count = menu.len().min(top.saturating_sub(5).min(7) as usize);
-        let end = top.saturating_sub(if menu.is_empty() { 1 } else { count as u16 + 1 });
+        let paths = &self.files.matches;
+        let suggestions = !paths.is_empty() || !menu.is_empty();
+        let count = paths
+            .len()
+            .max(menu.len())
+            .min(top.saturating_sub(5).min(7) as usize);
+        let end = top.saturating_sub(if suggestions { count as u16 + 1 } else { 1 });
         let rect = Rect::new(x + 2, 3, w - 4, end.saturating_sub(3));
         self.page = usize::from(rect.height.saturating_sub(1));
         if self.rows.is_empty() && self.busy.is_none() {
-            if menu.is_empty() {
+            if !suggestions {
                 self.welcome(f, rect);
             }
         } else {
@@ -134,7 +139,19 @@ impl App {
         } else {
             (String::new(), MUTED)
         };
-        if menu.is_empty() {
+        if !paths.is_empty() {
+            let selected = self.files.selected;
+            let start = selected.saturating_sub(count.saturating_sub(1));
+            for (i, path) in paths.iter().enumerate().skip(start).take(count) {
+                let y = end + (i - start) as u16;
+                let on = i == selected;
+                if on {
+                    fill(f, Rect::new(x, y, w, 1), ACTIVE);
+                }
+                put(f, x + 2, y, 2, "@", MUTED);
+                put(f, x + 5, y, w - 7, path, if on { MINT } else { TEXT });
+            }
+        } else if menu.is_empty() {
             put(f, x + 2, top - 1, w - 4, &status.0, status.1);
         } else {
             let selected = self.choice % menu.len();
@@ -179,13 +196,19 @@ impl App {
             } else if self.profile.is_none() {
                 "输入 /model 开始配置…"
             } else {
-                "输入消息，或用 / 查看命令…"
+                if self.project.is_some() {
+                    "输入消息，@ 引用文件，/ 查看命令…"
+                } else {
+                    "输入消息，或用 / 查看命令…"
+                }
             };
             put(f, x + 5, top + 1, self.input_width, hint, MUTED);
         }
         f.set_cursor_position((x + 5 + cursor, top + 1 + (index - start) as u16));
         put(f, x + 2, footer, 5, mode, bold(color));
-        let hint = if !menu.is_empty() {
+        let hint = if !paths.is_empty() {
+            "↑↓ 选择   Tab 补全   Esc 收起"
+        } else if !menu.is_empty() {
             "↑↓ 选择   Enter 确认   Esc 返回"
         } else if w < 65 {
             "Enter 发送   / 命令"

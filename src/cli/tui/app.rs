@@ -32,6 +32,7 @@ pub struct App {
     pub profile: Option<Profile>,
     pub mode: Mode,
     pub editor: Editor,
+    pub files: super::files::Files,
     pub rows: Vec<Message>,
     pub rendered: super::transcript::Layout,
     pub busy: Option<Busy>,
@@ -92,6 +93,7 @@ impl App {
             profile: None,
             mode: Mode::Propose,
             editor: Editor::default(),
+            files: Default::default(),
             rows: vec![],
             rendered: Default::default(),
             busy: None,
@@ -121,6 +123,7 @@ impl App {
         self.applied.clear();
         self.origin = None;
         self.rows.clear();
+        self.files = Default::default();
         self.rendered = Default::default();
         self.previous.clear();
         self.recall = None;
@@ -298,7 +301,21 @@ impl App {
         }
         loop {
             screen.draw(|f| self.draw(f))?;
-            match self.input(screen.next().await?) {
+            let event = screen.next().await?;
+            if let Event::Key(k) = event
+                && self.files.key(&mut self.editor, k)
+            {
+                continue;
+            }
+            let intent = self.input(event);
+            if let Some(project) = &self.project
+                && let Err(err) = self
+                    .files
+                    .refresh(&self.editor, project, self.draft.as_deref())
+            {
+                self.hint = format!("文件列表不可用 · {err}");
+            }
+            match intent {
                 Intent::Quit => break,
                 Intent::Send(input) => {
                     if matches!(input.as_str(), "/exit" | "/quit") {
