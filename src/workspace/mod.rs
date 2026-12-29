@@ -50,20 +50,43 @@ impl Store {
     }
 
     pub fn put(&self, bytes: &[u8]) -> Result<String> {
-        ensure!(bytes.len() <= MAX_FILE, "object exceeds 16 MiB");
         let id = digest(bytes);
-        let path = self.path(&id)?;
-        if path.try_exists()? && self.get(&id).is_ok() {
-            return Ok(id);
+        self.write_object(&id, bytes)?;
+        self.finish_objects(std::iter::once(id.as_str()))?;
+        Ok(id)
+    }
+
+    // Sync each object's data before making its name visible. On macOS,
+    // File::sync_all also asks the drive to flush its cache. Reserve that
+    // barrier for the end of the batch, before returning any snapshot.
+    fn write_object(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        ensure!(bytes.len() <= MAX_FILE, "object exceeds 16 MiB");
+        let path = self.path(id)?;
+        if path.try_exists()? && self.get(id).is_ok() {
+            return Ok(());
         }
         let dir = path.parent().unwrap();
         fs::create_dir_all(dir)?;
         let mut f = NamedTempFile::new_in(dir)?;
         f.write_all(bytes)?;
-        f.as_file().sync_all()?;
+        rustix::fs::fsync(f.as_file())?;
         f.persist(&path)?;
-        File::open(dir)?.sync_all()?;
-        Ok(id)
+        Ok(())
+    }
+
+    fn finish_objects<'a>(&self, ids: impl Iterator<Item = &'a str>) -> Result<()> {
+        // Include reused objects. A concurrent or interrupted capture can
+        // have installed a complete file without syncing its directory yet.
+        let shards = ids.map(|id| &id[..2]).collect::<BTreeSet<_>>();
+        if !shards.is_empty() {
+            let objects = self.0.join("objects");
+            for shard in shards {
+                rustix::fs::fsync(File::open(objects.join(shard))?)?;
+            }
+            rustix::fs::fsync(File::open(objects)?)?;
+            File::open(&self.0)?.sync_all()?;
+        }
+        Ok(())
     }
 
     pub fn get(&self, id: &str) -> Result<Vec<u8>> {
@@ -230,6 +253,35 @@ mod tests {
         fs::rename(dir.join("dir"), dir.join("moved"))?;
         symlink("moved", dir.join("dir"))?;
         assert!(store.capture(&root).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_captures_reuse_complete_objects_and_repair_damage() -> Result<()> {
+        let home = tempdir()?;
+        let repo = tempdir()?;
+        let root = repo.path();
+        assert!(git(root).args(["init", "-q"]).status()?.success());
+        let store = Store(home.path().into());
+        for i in 0..64 {
+            fs::write(root.join(format!("file-{i}")), format!("text-{}", i % 32))?;
+        }
+        let first = std::thread::scope(|scope| -> Result<Tree> {
+            let other = scope.spawn(|| store.capture(root));
+            let (tree, skipped) = store.capture(root)?;
+            assert_eq!(skipped, 0);
+            assert_eq!(tree, other.join().unwrap()?.0);
+            Ok(tree)
+        })?;
+        assert_eq!(first.len(), 64);
+        let id = &first["file-0"].id;
+        fs::write(store.path(id)?, b"torn")?;
+        assert!(store.get(id).is_err());
+        let (again, _) = store.capture(root)?;
+        assert_eq!(first, again);
+        for (path, entry) in again {
+            assert_eq!(store.get(&entry.id)?, fs::read(root.join(path))?);
+        }
         Ok(())
     }
 

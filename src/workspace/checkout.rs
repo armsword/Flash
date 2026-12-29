@@ -150,12 +150,13 @@ impl Store {
                     if total > MAX_BYTES || tree.len() >= MAX_FILES {
                         bail!("snapshot exceeds 512 MiB or 50000 files")
                     }
-                    self.put(&data)?;
+                    self.write_object(&entry.id, &data)?;
                     tree.insert(name.to_owned(), entry);
                 }
             }
         }
         validate(&tree)?;
+        self.finish_objects(tree.values().map(|entry| entry.id.as_str()))?;
         Ok((tree, skipped))
     }
 }
