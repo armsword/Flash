@@ -2,17 +2,17 @@
 
 ## Runtime checks
 
-The runtime and tests at `f614010` passed the following checks. All 44
-library tests and 22 CLI integration tests ran on each target. The CLI
+The runtime and tests at `857a611` passed the following checks. All 48
+library tests and 27 CLI integration tests ran on each target. The CLI
 tests include real subprocesses, loopback HTTP, interruption and recovery,
 Git index comparisons, and verification against a newly captured checkout.
 
 | Flash target | Build compiler | Execution | Unit | CLI |
 | --- | --- | --- | ---: | ---: |
-| `aarch64-apple-darwin` | Rust 1.94.1 | macOS 14.5, debug and release | 44/44 | 22/22 |
-| `aarch64-apple-darwin` | Rust 1.89.0 | macOS 14.5, debug | 44/44 | 22/22 |
-| `aarch64-unknown-linux-musl` | Rust 1.89.0 | Alpine Linux ARM64 VM, release | 44/44 | 22/22 |
-| `x86_64-unknown-linux-musl` | Rust 1.89.0 | QEMU 10.0 user mode inside that VM, release | 44/44 | 22/22 |
+| `aarch64-apple-darwin` | Rust 1.94.1 | macOS 14.5, debug and release | 48/48 | 27/27 |
+| `aarch64-apple-darwin` | Rust 1.89.0 | macOS 14.5, debug | 48/48 | 27/27 |
+| `aarch64-unknown-linux-musl` | Rust 1.89.0 | Alpine Linux ARM64 VM, release | 48/48 | 27/27 |
+| `x86_64-unknown-linux-musl` | Rust 1.89.0 | QEMU 10.0 user mode inside that VM, release | 48/48 | 27/27 |
 
 The Linux guest used kernel 6.12.115, with loopback only and no shared
 host directory. The x86_64 run emulated the test programs and the Flash
@@ -27,11 +27,18 @@ cargo test --locked --offline --all-targets
 cargo test --locked --offline --release --lib --test cli
 ```
 
-Flash also checked its own source at `15abe95` using `--check-first`.
+Flash also checked its own source at `991921b` using `--check-first`.
 The command required a fresh copy without `.git`, `target` or
 `agent_memory`. It used a temporary Cargo cache and ran all targets
-offline. The result was `no_changes`, with 66 passing tests, zero model
+offline. The result was `no_changes`, with 75 passing tests, zero model
 requests and the same tree ID before and after the run.
+
+A separate clean clone of the remote branch at `857a611` passed
+`cargo install --locked --offline --path .` with an isolated install
+root. The installed CLI reproduced the failing check at step 7, the
+edit at step 11 and the passing check at step 14. Reconnecting with
+`watch --after 11` emitted every remaining committed event in order.
+The checkout stayed clean.
 
 ## Process startup
 
