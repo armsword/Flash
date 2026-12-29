@@ -56,6 +56,8 @@ fn desktop_previews() -> Result<()> {
     save("welcome", &app)?;
     app.request(Request::Settings)?;
     save("settings", &app)?;
+    app.request(Request::Api)?;
+    save("api", &app)?;
     app.sheet = Some(Sheet::Login);
     app.status = Some("等待登录".into());
     save("signing", &app)?;
@@ -193,5 +195,37 @@ fn confirmation_is_bound_to_review_and_checks_for_late_edits() -> Result<()> {
     assert!(part(&app, "modal").contains("确认撤销"));
     app.request(Request::Publish)?;
     assert_eq!(std::fs::read_to_string(&main)?, "fn main() {}\n");
+    Ok(())
+}
+
+#[test]
+fn api_form_keeps_secrets_local_and_cannot_retarget_a_saved_key() -> Result<()> {
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    let api = |url: &str, key: &str| {
+        serde_json::from_value::<Request>(json!({
+        "action":"connect",
+        "value":{"address":url,"model":"test","key":key,"structured":true,"temporary":true,"reuse":key.is_empty()}
+    })).unwrap()
+    };
+    app.request(Request::Api)?;
+    app.request(api("https://example.org/v1", "session-secret"))?;
+    assert!(app.profile.as_ref().unwrap().auth() == Auth::Session);
+    assert!(Profile::load(home.path())?.is_none());
+    app.request(Request::Api)?;
+    assert!(!app.frame().contains("session-secret"));
+    assert!(
+        app.request(api("https://other.example.org/v1", ""))
+            .is_err()
+    );
+    assert!(app.request(api("codex://chatgpt", "x")).is_err());
+    assert!(app.request(api("http://example.org/v1", "x")).is_err());
+    app.request(api("https://example.org/v1", ""))?;
+    app.messages
+        .push(Message::User("private conversation".into()));
+    app.request(Request::Api)?;
+    app.request(api("https://other.example.org/v1", "new-secret"))?;
+    assert!(app.messages.is_empty());
+    assert!(!app.frame().contains("new-secret"));
     Ok(())
 }

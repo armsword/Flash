@@ -280,3 +280,25 @@ body:has(#inspector:not(:empty)) #dock, body:has(#inspector:not(:empty)) :is(#tr
   body:has(#inspector:not(:empty)) .collapsed header > :first-child { display: none; }
   #inspector { width: 43%; }
 }
+
+.api-option { margin-top: 10px; }
+.sheet:has(#api) { width: min(465px,90vw); }
+#api label { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 14px 0 5px; font-weight: 500; }
+#api label small { color: var(--soft); font-weight: 400; }
+#api input[readonly] { color: var(--muted); }
+#api select { appearance: auto; }
+#api .toggle { font-weight: 400; cursor: pointer; }
+#api input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+#api .actions { margin-top: 22px; }
+.model-line { display: flex; align-items: center; gap: 8px; }
+.model-line button { flex: none; height: 40px; font-size: 13px; padding: 0 13px; gap: 7px; }
+.model-line input { min-width: 0; }
+.busy [data-do="discover"], body:not(.busy) .model-line [data-do="stop"] { display: none; }
+#catalog { margin-top: 8px; }
+#api :disabled { opacity: .65; }
+@media (max-height: 690px) {
+  .sheet:has(#api) { padding: 18px 24px; max-height: calc(100vh - 48px); }
+  #api label { margin: 7px 0 3px; }
+  .sheet:has(#api) h2 { margin-bottom: 10px; }
+  #api .actions { margin-top: 15px; }
+}

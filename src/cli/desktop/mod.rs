@@ -1,5 +1,6 @@
 //! Only typed operator actions cross into the controller. The view receives
 //! display fragments and text deltas, never a Profile or a server response.
+mod api;
 mod library;
 mod review;
 mod view;
@@ -36,6 +37,9 @@ enum Request {
     Review,
     Publish,
     Settings,
+    Api,
+    Connect(api::ApiForm),
+    Discover(api::ApiForm),
     Login,
     Select(String),
     Logout,
@@ -48,6 +52,7 @@ enum Request {
 }
 
 enum Sheet {
+    Api,
     Confirm(flash::project::Preview),
     Search,
     Settings,
@@ -69,10 +74,12 @@ struct Desktop {
     error: Option<String>,
     status: Option<String>,
     generation: u64,
+    discovered: Vec<String>,
 }
 
 enum Work {
     Login(Codex),
+    Discover(Profile),
     Logout(Codex),
     Run(Box<Job>, String),
 }
@@ -80,12 +87,14 @@ enum Work {
 enum Completion {
     Catalog(Option<Vec<String>>),
     LoggedOut,
+    Discovered(Vec<String>),
     Answer(Outcome, String),
 }
 
 impl Work {
     fn label(&self) -> &'static str {
         match self {
+            Self::Discover(_) => "正在获取模型",
             Self::Login(_) => "正在等待浏览器授权",
             Self::Logout(_) => "正在退出登录",
             Self::Run(..) => "正在准备",
@@ -98,6 +107,13 @@ impl Work {
         stop: oneshot::Receiver<()>,
     ) -> Result<Completion> {
         Ok(match self {
+            Self::Discover(profile) => {
+                let client = profile.client()?;
+                tokio::select! {
+                    _ = stop => Completion::Discovered(Vec::new()),
+                    result = client.models() => Completion::Discovered(result?),
+                }
+            }
             Self::Login(account) => {
                 let list = account
                     .login(
@@ -140,6 +156,7 @@ impl Desktop {
             error,
             status: None,
             generation: 0,
+            discovered: Vec::new(),
         }
     }
 
@@ -168,6 +185,7 @@ impl Desktop {
     }
 
     fn request(&mut self, action: Request) -> Result<Option<Work>> {
+        self.discovered.clear();
         match action {
             Request::Ready => return Ok(None),
             Request::Dismiss if self.error.is_some() => {
@@ -202,6 +220,11 @@ impl Desktop {
             Request::Review => self.confirm_change()?,
             Request::Publish => self.publish()?,
             Request::Settings => self.sheet = Some(Sheet::Settings),
+            Request::Api => self.sheet = Some(Sheet::Api),
+            Request::Connect(form) => self.activate(self.connection(form, false)?)?,
+            Request::Discover(form) => {
+                return Ok(Some(Work::Discover(self.connection(form, true)?)));
+            }
             Request::Dismiss => self.sheet = None,
             Request::Login => {
                 let account = Codex::new(&self.home)?;
@@ -264,6 +287,7 @@ impl Desktop {
         match result {
             Completion::Catalog(Some(list)) => self.sheet = Some(Sheet::Models(list)),
             Completion::Catalog(None) => self.sheet = None,
+            Completion::Discovered(list) => self.discovered = list,
             Completion::LoggedOut => {
                 Profile::forget_chatgpt(&self.home)?;
                 if self

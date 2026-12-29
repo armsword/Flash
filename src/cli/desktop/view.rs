@@ -1,3 +1,4 @@
+mod api;
 mod changes;
 use super::{Desktop, Message, Sheet, library::name};
 use flash::profile::Auth;
@@ -7,6 +8,7 @@ use serde_json::json;
 
 fn icon(name: &str) -> Markup {
     let path = match name {
+        "key" => "M13 13a6 6 0 1 0-2-2l-8 8v3h4v-3h3v-3h2Zm3-6h.1",
         "diff" => {
             "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 10h4m-2-2v4m-2 4h6"
         }
@@ -239,8 +241,8 @@ impl Desktop {
         html! {
             @if self.profile.is_none() {
                 h1 {"你好，我是 Flash"}
-                p {"登录 OpenAI 账号，开始第一段对话。"}
-                .actions { (login()) }
+                p {"连接模型，开始对话。打开项目，一起写代码。"}
+                .actions { (login()) button.secondary data-do="api" {(icon("key")) "API Key 或本地模型"} }
             } @else {
                 h1 {"今天想做点什么？"}
             }
@@ -275,8 +277,9 @@ impl Desktop {
         html! {
             .scrim {
                 section.sheet role="dialog" aria-modal="true" aria-labelledby="dialog-title" {
-                    @if self.status.is_none() { (control("dismiss","close","关闭  Esc")) }
+                    @if self.status.is_none() || matches!(sheet,Sheet::Api) { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
+                        Sheet::Api => {(self.api_form())}
                         Sheet::Confirm(preview) => {(changes::confirm(self,preview))}
                         Sheet::Search => {
                             h2 #dialog-title {"搜索项目会话"}
@@ -303,10 +306,14 @@ impl Desktop {
                             }
                             @if self.managed() {
                                 button.option data-do="login" {(icon("model")) "切换 ChatGPT 模型" (icon("right"))}
-                                button.option.danger data-do="logout" {"退出 ChatGPT 登录"}
+
                             } @else {
                                 p {"在默认浏览器中登录 OpenAI。Flash 不会读取你的密码。"}
                                 (login())
+                            }
+                            button.option.api-option data-do="api" {(icon("key")) "API Key 或本地模型" (icon("right"))}
+                            @if self.managed() || self.home.join("openai/auth.json").is_file() {
+                                button.option.danger data-do="logout" {"退出 ChatGPT 登录"}
                             }
                         }
                         Sheet::Login => {
@@ -370,6 +377,7 @@ impl Desktop {
                 "transcript":rows.into_string(), "modal":self.sheet().into_string(),
                 "suggestions":suggestions.into_string(), "notice":notice.into_string(),
             },
+            "models":self.discovered,
             "project":self.library.project.is_some(), "connected":self.profile.is_some(), "empty":self.messages.is_empty(),
             "generation":self.generation, "status":self.status,
         })

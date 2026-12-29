@@ -20,7 +20,9 @@
   }
 
   function focus() {
-    if ($("modal").firstChild) {
+    if ($("api")) {
+      $("service").focus();
+    } else if ($("modal").firstChild) {
       $("modal").querySelector("input, .primary, .option, .secondary, button")?.focus();
     } else if (connected) {
       $("prompt").focus({ preventScroll: true });
@@ -63,6 +65,19 @@
       document.body.classList.add("ready");
       for (const node of [$("side"), document.querySelector("main")]) {
         node.inert = !!data.parts.modal;
+      }
+      if ($("api")) {
+        $("api").querySelectorAll("input,select,button").forEach(node => {
+          node.disabled = busy && node.dataset.do !== "stop";
+        });
+        if (data.models?.length) {
+          const list = $("catalog");
+          list.replaceChildren(...data.models.map(name => new Option(name, name)));
+          list.hidden = false;
+          if (data.models.includes($("model").value)) list.value = $("model").value;
+          else $("model").value = list.value;
+          list.focus();
+        }
       }
       resize();
       if (fresh || modal || changed || sent) focus();
@@ -116,6 +131,16 @@
         resize();
         return focus();
       case "copy": return copy(button);
+      case "connect":
+      case "discover": {
+        if (busy) return;
+        const address = $("address");
+        return post(action, {
+          address: address.value, key: $("api-key").value, model: $("model").value,
+          structured: $("structured").checked, temporary: $("temporary").checked,
+          reuse: address.dataset.saved !== "" && address.dataset.saved === address.value
+        });
+      }
       case "send": return send();
       default:
         if (!busy || action === "stop") post(action, value);
@@ -163,7 +188,27 @@
     for (const name of ["dragover", "drop"]) {
       document.addEventListener(name, e => e.preventDefault());
     }
+    const resetService = () => {
+      const address = $("address");
+      $("api-key").value = "";
+      $("api-key").placeholder = address.dataset.saved && address.dataset.saved === address.value ?
+        "留空可沿用此地址的密钥" : "输入密钥";
+      $("catalog").hidden = true;
+    };
+    $("modal").addEventListener("submit", e => e.preventDefault());
+    $("modal").addEventListener("change", e => {
+      if (e.target.id === "service") {
+        const preset = $("service").selectedOptions[0].dataset;
+        $("address").value = preset.url;
+        $("address").readOnly = preset.fixed === "true";
+        $("model").value = preset.model;
+        $("structured").checked = false;
+        resetService();
+      }
+      if (e.target.id === "catalog") $("model").value = e.target.value;
+    });
     $("modal").addEventListener("input", e => {
+      if (e.target.id === "address") resetService();
       if (e.target.id === "search") {
         const needle = e.target.value.trim().toLowerCase();
         $("modal").querySelectorAll(".option").forEach(node => {
