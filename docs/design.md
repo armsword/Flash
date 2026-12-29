@@ -1,6 +1,6 @@
 # Flash design
 
-[Product contract](product.md) · macOS and Linux · Go 1.25+ · Git
+[Product contract](product.md) · macOS and Linux · Rust 2024 · Git
 
 One binary owns execution. A run has one writer. Readers can always inspect
 the last committed step. Neither a daemon nor a running model is required

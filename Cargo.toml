@@ -1,0 +1,20 @@
+[package]
+name = "flash"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "A local coding agent harness for reviewable, reversible changes"
+license = "Apache-2.0"
+repository = "https://github.com/armsword/Flash"
+publish = false
+
+[dependencies]
+anyhow = "1"
+blake3 = "1"
+rustix = { version = "1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
