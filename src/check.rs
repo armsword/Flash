@@ -62,7 +62,17 @@ struct Group(Pid);
 
 impl Drop for Group {
     fn drop(&mut self) {
-        let _ = kill_process_group(self.0, Signal::KILL);
+        // A fork in progress can join the process group after a signal was
+        // delivered on macOS. Keep the leader unreaped while sweeping again.
+        // In the normal path the group is already gone, so no delay applies.
+        if kill_process_group(self.0, Signal::KILL).is_ok() {
+            for delay_ms in [1, 4] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                if kill_process_group(self.0, Signal::KILL).is_err() {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -178,6 +188,37 @@ mod tests {
         .await?;
         assert!(result.timed_out && result.elapsed_ms < 3000);
         assert_eq!(result.output, "hello\n");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancellation_while_a_shell_is_starting_workers() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let tree = Tree::new();
+        let escaped = tmp.path().join("late");
+        // Vary cancellation across the shell's fork window.
+        for i in 0..24 {
+            let mark = tmp.path().join(format!("started-{i}"));
+            let command = format!(
+                "echo ready >'{}'; for x in 1 2 3 4 5 6; do (sleep 0.3; echo late >'{}') & done; wait",
+                mark.display(),
+                escaped.display()
+            );
+            tokio::select! {
+                result = run(&store, &tree, &command, Duration::from_secs(3)) => {
+                    anyhow::bail!("check ended before cancellation: {result:?}")
+                }
+                _ = async {
+                    while !mark.exists() {
+                        tokio::task::yield_now().await;
+                    }
+                    std::thread::sleep(Duration::from_micros(90 * i));
+                } => {}
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(!escaped.exists(), "a worker survived cancellation");
         Ok(())
     }
 
