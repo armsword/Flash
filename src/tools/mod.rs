@@ -298,7 +298,10 @@ impl Session<'_> {
                     !self.tree.keys().any(|k| k.eq_ignore_ascii_case(&path)),
                     "file exists"
                 );
-                self.change(path, Some(content), 0o644)
+                // A delete followed by a create is still a text change.
+                // It must not widen access or clear an executable bit.
+                let mode = self.base.get(&path).map_or(0o644, |file| file.mode);
+                self.change(path, Some(content), mode)
             }
             Tool::Delete { path } => {
                 ensure!(
@@ -462,6 +465,36 @@ mod tests {
             "dir/a\n"
         );
         assert_eq!(store.get(&base["x"].id)?, b"aaa\none\ntwo");
+        session.execute(Tool::Create {
+            path: "x".into(),
+            content: "replaced".into(),
+        })?;
+        assert_eq!(session.tree["x"].mode, 0o755);
+        assert_eq!(session.tree["dir/a"].mode, 0o644);
+        Ok(())
+    }
+
+    #[test]
+    fn recreating_a_private_file_preserves_its_mode() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = Store(tmp.path().into());
+        let base = Tree::from([("note".into(), store.entry(b"local", 0o600)?)]);
+        let mut session = Session {
+            store: &store,
+            scope: &Scope::default(),
+            base: &base,
+            tree: &mut base.clone(),
+            seen: &mut BTreeSet::new(),
+        };
+        session.read("note".into(), None, None)?;
+        session.execute(Tool::Delete {
+            path: "note".into(),
+        })?;
+        session.execute(Tool::Create {
+            path: "note".into(),
+            content: "local".into(),
+        })?;
+        assert_eq!(&base, session.tree);
         Ok(())
     }
 
