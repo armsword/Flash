@@ -1,7 +1,9 @@
 //! Managed ChatGPT sign-in. Only the official CLI talks to the account
-//! service. Flash receives an outcome and a list of selectable model IDs.
+//! service. Flash receives an outcome and a list of model capabilities.
+mod catalog;
 mod rpc;
 mod turn;
+pub use catalog::{ModelOption, ReasoningEffort};
 pub use turn::Session;
 
 use anyhow::{Context, Result, ensure};
@@ -38,9 +40,13 @@ impl Codex {
     }
 
     pub async fn models(&self) -> Result<Vec<String>> {
+        Ok(self.catalog().await?.into_iter().map(|m| m.id).collect())
+    }
+
+    pub async fn catalog(&self) -> Result<Vec<ModelOption>> {
         let mut rpc = self.rpc().await?;
         ensure!(signed_in(&mut rpc).await?, "请先使用 ChatGPT 登录");
-        catalog(&mut rpc).await
+        catalog::read(&mut rpc).await
     }
 
     /// If a previous login is still valid, return its catalog without
@@ -48,8 +54,19 @@ impl Codex {
     pub async fn login(
         &self,
         open: impl FnOnce(&Url) -> Result<()>,
-        mut cancel: oneshot::Receiver<()>,
+        cancel: oneshot::Receiver<()>,
     ) -> Result<Option<Vec<String>>> {
+        Ok(self
+            .login_catalog(open, cancel)
+            .await?
+            .map(|models| models.into_iter().map(|m| m.id).collect()))
+    }
+
+    pub async fn login_catalog(
+        &self,
+        open: impl FnOnce(&Url) -> Result<()>,
+        mut cancel: oneshot::Receiver<()>,
+    ) -> Result<Option<Vec<ModelOption>>> {
         let (mut rpc, start) = tokio::select! {
             biased;
             _ = &mut cancel => return Ok(None),
@@ -90,7 +107,7 @@ impl Codex {
         tokio::select! {
             biased;
             _ = cancel => Ok(None),
-            result = catalog(&mut rpc) => result.map(Some),
+            result = catalog::read(&mut rpc) => result.map(Some),
         }
     }
 
@@ -134,41 +151,6 @@ async fn signed_in(rpc: &mut Rpc) -> Result<bool> {
         .call("account/read", json!({"refreshToken":false}))
         .await?;
     Ok(info["account"]["type"] == "chatgpt")
-}
-
-async fn catalog(rpc: &mut Rpc) -> Result<Vec<String>> {
-    let mut models = vec![];
-    let mut cursor = Value::Null;
-    for _ in 0..10 {
-        let result = rpc
-            .call(
-                "model/list",
-                json!({"limit":100, "includeHidden":false, "cursor":cursor}),
-            )
-            .await?;
-        for entry in result["data"].as_array().context("缺少模型列表")? {
-            if entry["hidden"] == true {
-                continue;
-            }
-            if let Some(name) = entry["model"].as_str()
-                && (1..=512).contains(&name.len())
-                && !name.chars().any(char::is_control)
-                && !models.iter().any(|s| s == name)
-            {
-                if entry["isDefault"] == true {
-                    models.insert(0, name.to_owned());
-                } else {
-                    models.push(name.to_owned());
-                }
-            }
-        }
-        cursor = result["nextCursor"].clone();
-        if cursor.is_null() {
-            break;
-        }
-    }
-    ensure!(!models.is_empty(), "未找到可用的 ChatGPT 模型");
-    Ok(models)
 }
 
 #[cfg(test)]

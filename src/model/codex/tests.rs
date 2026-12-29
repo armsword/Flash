@@ -99,6 +99,59 @@ async fn matches_the_callback_rechecks_the_account_and_pages_the_catalog() -> Re
 }
 
 #[tokio::test]
+async fn catalog_preserves_only_the_selected_models_advertised_efforts() -> Result<()> {
+    let (_dir, c) = peer(&[
+        ("account/read", account()),
+        (
+            "model/list",
+            json!({"data":[
+            {"model":"legacy"},
+            {"model":"small","defaultReasoningEffort":"max",
+                "supportedReasoningEfforts":[{"reasoningEffort":"low"}]},
+            {"model":"hidden","hidden":true}
+        ],"nextCursor":"next"}),
+        ),
+        (
+            "model/list",
+            json!({"data":[
+                {"model":"large","isDefault":true,"defaultReasoningEffort":"medium",
+                    "supportedReasoningEfforts":[
+                        {"reasoningEffort":"medium"}, {"reasoningEffort":"high"},
+                        {"reasoningEffort":"xhigh"}, {"reasoningEffort":"max"},
+                        {"reasoningEffort":"ultra"}, {"reasoningEffort":"future-level"},
+                        {"reasoningEffort":"high"}, {"reasoningEffort":"<bad>"},
+                        {"reasoningEffort":""}, {"reasoningEffort":3}
+                    ]},
+                {"model":"legacy"}
+            ]}),
+        ),
+    ])?;
+    let (_tx, rx) = oneshot::channel();
+    let models = c
+        .login_catalog(|_| panic!("already signed in"), rx)
+        .await?
+        .unwrap();
+    assert_eq!(models.len(), 3);
+    let large = &models[0];
+    assert_eq!(large.id, "large");
+    assert_eq!(large.default_effort.as_ref().unwrap().as_str(), "medium");
+    assert_eq!(
+        large
+            .efforts
+            .iter()
+            .map(ReasoningEffort::as_str)
+            .collect::<Vec<_>>(),
+        ["medium", "high", "xhigh", "max", "ultra", "future-level"]
+    );
+    assert_eq!(large.effort(Some("max"))?.unwrap().as_str(), "max");
+    assert!(large.effort(None)?.is_none());
+    assert!(models[1].efforts.is_empty());
+    assert!(models[2].effort(Some("max")).is_err());
+    assert!(models[2].default_effort.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancellation_signals_the_active_login_and_errors_do_not_leak() -> Result<()> {
     let (dir, c) = peer(&[
         ("account/read", json!({"account":null})),
