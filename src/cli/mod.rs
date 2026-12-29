@@ -48,6 +48,25 @@ enum Command {
     Ask(task::Task),
     /// Repair a Rust example offline using real checks
     Demo,
+    /// Continue a paused or interrupted run
+    Resume {
+        id: String,
+        /// Increase the existing request budget
+        #[arg(long, default_value_t = 0)]
+        extra_requests: usize,
+        /// Explicitly repeat a check whose outcome was lost
+        #[arg(long)]
+        retry_check: bool,
+    },
+    /// Start a new task from a saved proposal, keeping the original base
+    Fork {
+        id: String,
+        /// New instructions, or "-" for stdin
+        goal: String,
+        /// Start immediately after this event
+        #[arg(long)]
+        at: Option<usize>,
+    },
     /// List runs for this checkout, most recently updated first
     Runs,
     /// Inspect a run and its tool output
@@ -167,6 +186,39 @@ pub async fn run() -> Result<u8> {
         Command::Demo => {
             let (id, log) = project.create(demo::spec(&project.store)?)?;
             return execute(&project, id, log, demo::Demo, cli.json).await;
+        }
+        Command::Resume {
+            id,
+            extra_requests,
+            retry_check,
+        } => {
+            let id = project.resolve(Some(&id))?;
+            let mut log = project.writer(&id)?;
+            let spec = State::from(log.records())?.spec;
+            let chat = if spec.mode == Mode::Demo {
+                None
+            } else {
+                Some(task::client(&spec.provider)?)
+            };
+            Driver {
+                log: &mut log,
+                store: &project.store,
+                observer: &mut (),
+            }
+            .resume(extra_requests, retry_check)?;
+            return match chat {
+                Some(model) => execute(&project, id, log, model, cli.json).await,
+                None => execute(&project, id, log, demo::Demo, cli.json).await,
+            };
+        }
+        Command::Fork { id, at, goal } => {
+            let id = project.resolve(Some(&id))?;
+            let items = project.read(&id, at)?;
+            let spec = State::from(&items)?.spec;
+            anyhow::ensure!(spec.mode != Mode::Demo, "demo proposals are self-contained");
+            let model = task::client(&spec.provider)?;
+            let (next, log) = project.fork(&id, Some(items.len()), task::goal(goal)?)?;
+            return execute(&project, next, log, model, cli.json).await;
         }
         Command::Runs => {
             let mut runs = vec![];

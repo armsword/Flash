@@ -246,3 +246,59 @@ fn loopback_apply_and_undo_preserve_dirty_and_staged_work() {
         b"index"
     );
 }
+
+#[test]
+fn loopback_budget_pause_resume_and_fork_share_snapshots() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[("add", "create", json!({"path":"first","content":"one"}))],
+        ),
+        response("done", &[]),
+        response("", &[("read", "read", json!({"path":"first"}))]),
+        response("alternate", &[]),
+    ]);
+    let paused = f
+        .flash()
+        .args([
+            "run",
+            "create",
+            "--model",
+            "fixture",
+            "--base-url",
+            &url,
+            "--max-requests",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(paused.status.code(), Some(2));
+    let s: Value = serde_json::from_slice(&paused.stdout).unwrap();
+    assert_eq!(s["status"], "paused");
+    let id = s["id"].as_str().unwrap();
+    let resumed = f.json(&["resume", id, "--extra-requests", "2"]);
+    assert_eq!(resumed["answer"], "done");
+    assert_eq!(resumed["tree"], s["tree"]);
+    let child = f
+        .flash()
+        .args(["fork", id, "inspect", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(child.status.code(), Some(2));
+    let branch: Value = serde_json::from_slice(&child.stdout).unwrap();
+    assert_eq!(branch["parent"]["id"], id);
+    let answer = f.json(&[
+        "resume",
+        branch["id"].as_str().unwrap(),
+        "--extra-requests",
+        "1",
+    ]);
+    assert_eq!(answer["answer"], "alternate");
+    assert_eq!(f.json(&["show", id])["run"], resumed);
+    let requests = server.join().unwrap();
+    assert!(requests[3]["messages"].to_string().contains("one"));
+    assert!(!f.root.path().join("first").exists());
+}
