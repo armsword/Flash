@@ -2,6 +2,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use flash::{
     model::{Chat, Config},
+    profile::{DEEPSEEK, OPENAI},
     project::Project,
     run::{Mode, Spec},
     tools::Focus,
@@ -11,9 +12,6 @@ use std::{
     env,
     io::{self, Read},
 };
-
-const OPENAI: &str = "https://api.openai.com/v1";
-const DEEPSEEK: &str = "https://api.deepseek.com";
 
 #[derive(Args)]
 pub struct Task {

@@ -2,6 +2,7 @@ pub mod check;
 pub mod diff;
 pub mod journal;
 pub mod model;
+pub mod profile;
 pub mod project;
 pub mod review;
 pub mod run;
