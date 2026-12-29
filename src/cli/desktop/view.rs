@@ -161,7 +161,23 @@ fn markdown(text: &str) -> Markup {
     PreEscaped(out)
 }
 
-fn row(msg: &Message) -> Markup {
+fn tool_label(name: &str, ok: bool) -> &str {
+    match name {
+        "list" => "浏览目录",
+        "search" => "搜索",
+        "read" => "读取",
+        "plan" => "计划",
+        "edit_line" | "edit" => "编辑",
+        "diff" => "查看改动",
+        "create" => "创建",
+        "delete" => "删除",
+        "check" if ok => "检查通过",
+        "check" => "检查未通过",
+        _ => name,
+    }
+}
+
+pub(super) fn row(msg: &Message) -> Markup {
     match msg {
         Message::User(text) => html! {.question {(text)}},
         Message::Answer(text) if !text.trim().is_empty() => html! {
@@ -177,7 +193,22 @@ fn row(msg: &Message) -> Markup {
             ok,
             detail,
         } => html! {
-            details.tool.error[!*ok] { summary {(icon(if *ok {"check"} else {"close"})) (name) " " (target)} pre {(detail)} }
+            details.tool.error[!*ok] {
+                summary title=(format!("{name} {target}")) {
+                    (icon(if *ok {"check"} else {"close"}))
+                    (tool_label(name, *ok))
+                    @if !ok && name != "check" { "失败" }
+                    @if name == "plan" && *ok {
+                        @let done = detail.lines().filter(|s| s.starts_with("[x] ")).count();
+                        @let remaining = detail.lines().filter(|s| s.starts_with("[ ] ")).count();
+                        span.cut {(done) " / " (done + remaining)}
+                    } @else if !target.is_empty() {
+                        span.cut {(target)}
+                    }
+                    (icon("right"))
+                }
+                pre {(detail)}
+            }
         },
         Message::Note(s) => html! {.note {(s)}},
         Message::Problem(s) => html! {.note.error {(s)}},

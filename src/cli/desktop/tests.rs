@@ -45,8 +45,30 @@ fn text_cannot_navigate_or_create_operator_controls() {
 }
 
 #[test]
+fn live_tool_output_does_not_retransmit_the_conversation() -> Result<()> {
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    app.messages.push(Message::User("x".repeat(1024 * 1024)));
+    let tool = Message::Tool {
+        name: "read".into(),
+        target: "src/main.rs".into(),
+        ok: true,
+        detail: "<button data-do='publish'>go</button>".into(),
+    };
+    let expected = view::row(&tool).into_string();
+    app.update(Update::Row(tool), &|payload| {
+        assert!(payload.len() < 2048);
+        let frame: Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(frame["row"], expected);
+        assert!(expected.contains("读取") && !expected.contains("<button"));
+    });
+    assert_eq!(app.messages.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "write isolated view fixtures for visual checks"]
-fn desktop_previews() -> Result<()> {
+async fn desktop_previews() -> Result<()> {
     let dir = PathBuf::from("target/desktop-qa");
     std::fs::create_dir_all(&dir)?;
     let home = tempdir()?;
@@ -82,6 +104,14 @@ fn desktop_previews() -> Result<()> {
     save("diff", &app)?;
     app.request(Request::Review)?;
     save("confirm", &app)?;
+    let empty = tempdir()?;
+    let mut demo = Desktop::new(empty.path().into());
+    demo.request(Request::Demo)?;
+    let job = demo.request(Request::RunDemo)?.unwrap();
+    let (_tx, mut rx) = mpsc::unbounded_channel();
+    assert!(!demo.drive(job, &mut rx, &|_| {}).await);
+    assert!(demo.proposal.is_some(), "{:?}", demo.error);
+    save("demo", &demo)?;
     Ok(())
 }
 

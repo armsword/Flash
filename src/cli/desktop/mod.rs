@@ -379,8 +379,10 @@ impl Desktop {
                 self.status = Some(status);
             }
             Update::Row(row) => {
+                // Keep reading position and selection stable during long tool runs.
+                let fragment = view::row(&row).into_string();
                 self.messages.push(row);
-                send(self.frame());
+                send(json!({"row":fragment}).to_string());
             }
         }
     }

@@ -191,7 +191,14 @@ article > .bare .icon { width: 16px; }
 .note, .tool, .pending { color: var(--muted); font-size: 13px; padding: 6px 0; }
 .error, .danger { color: var(--danger); }
 summary { cursor: pointer; }
-.tool .icon { vertical-align: text-bottom; width: 15px; margin-right: 6px; }
+.tool summary { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.tool summary::-webkit-details-marker { display: none; }
+.tool summary:hover { color: var(--ink); }
+.tool .icon { flex: none; width: 15px; height: 15px; }
+.tool:not(.error) .icon:first-child { color: var(--accent); }
+.tool .icon:last-child { color: var(--soft); }
+.tool[open] .icon:last-child { transform: rotate(90deg); }
+.tool .cut { font: 12px/1.6 var(--mono); }
 .tool pre { white-space: pre-wrap; max-height: 220px; margin: 10px 0; }
 .pending { display: flex; align-items: center; gap: 9px; }
 .spinner { border: 2px solid var(--selected); border-right-color: var(--accent); border-radius: 50%; width: 15px; height: 15px; animation: spin .84s linear infinite; }

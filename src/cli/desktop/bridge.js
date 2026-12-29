@@ -109,7 +109,14 @@
     const stream = $("stream");
     const pinned = stream.scrollTop + stream.clientHeight >= stream.scrollHeight - 65;
     if ("delta" in data) {
-      $("partial").append(document.createTextNode(data.delta));
+      const partial = $("partial");
+      if (partial.lastChild) partial.lastChild.appendData(data.delta);
+      else partial.append(document.createTextNode(data.delta));
+    } else if ("row" in data) {
+      $("partial").textContent = "";
+      // Only Rust-rendered, escaped message fragments come through this channel.
+      $("transcript").insertAdjacentHTML("beforeend", data.row);
+      parts.set("transcript", (parts.get("transcript") || "") + data.row);
     } else if (!data.parts) {
       $("status").textContent = data.status || "";
     } else {
@@ -125,9 +132,9 @@
       connected = data.connected;
       busy = !!data.status;
       for (const [id, html] of Object.entries(data.parts)) {
-        if (html === parts.get(id)) continue;
+        if (html === parts.get(id) && !(fresh && id === "transcript")) continue;
         const target = $(id);
-        const open = Array.from(target.querySelectorAll("details"), node => node.open);
+        const open = fresh ? [] : Array.from(target.querySelectorAll("details"), node => node.open);
         target.innerHTML = html;
         target.querySelectorAll("details").forEach((node, index) => {
           if (index < open.length) node.open = open[index];
