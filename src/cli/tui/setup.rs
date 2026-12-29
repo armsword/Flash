@@ -1,63 +1,14 @@
 mod view;
 
 use super::{editor::Editor, screen::Screen, style::single};
-use anyhow::{Context, Result, ensure};
+use crate::cli::providers::{PROVIDERS, connection, provider};
+use anyhow::Result;
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
 use flash::{
-    model::{Config, codex},
-    profile::{self, Auth, DEEPSEEK, OPENAI, Profile},
+    model::Config,
+    profile::{self, Auth, Profile},
 };
 use std::{env, path::Path};
-
-const LOCAL: &str = "http://127.0.0.1:11434/v1";
-
-struct Provider {
-    title: &'static str,
-    hint: &'static str,
-    url: &'static str,
-    model: &'static str,
-}
-
-const PROVIDERS: [Provider; 4] = [
-    Provider {
-        title: "DeepSeek",
-        hint: "api.deepseek.com",
-        url: DEEPSEEK,
-        model: "deepseek-flash",
-    },
-    Provider {
-        title: "OpenAI",
-        hint: "api.openai.com",
-        url: OPENAI,
-        model: "gpt-5.4-mini",
-    },
-    Provider {
-        title: "本地模型",
-        hint: "Ollama · LM Studio",
-        url: LOCAL,
-        model: "",
-    },
-    Provider {
-        title: "自定义服务",
-        hint: "OpenAI 兼容接口",
-        url: "",
-        model: "",
-    },
-];
-
-fn provider(url: &str) -> usize {
-    match url.trim_end_matches('/') {
-        DEEPSEEK => 0,
-        OPENAI | codex::ENDPOINT => 1,
-        s if s.starts_with("http://localhost:")
-            || s.starts_with("http://127.0.0.1:")
-            || s.starts_with("http://[::1]:") =>
-        {
-            2
-        }
-        _ => 3,
-    }
-}
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Field {
@@ -161,36 +112,7 @@ impl Form {
     }
     fn connection(&self, old: Option<&Profile>, discovery: bool) -> Result<Profile> {
         let config = self.config(discovery);
-        ensure!(!config.base_url.is_empty(), "请先填写 API 地址");
-        ensure!(
-            !config.model.is_empty(),
-            "请输入模型 ID，或按 Ctrl+L 获取列表"
-        );
-        ensure!(
-            !config.base_url.ends_with("/chat/completions"),
-            "地址只需填到 /v1 或服务根地址"
-        );
-        if self.reuse {
-            return old.context("请重新填写密钥")?.with_model(config);
-        }
-        let key = self.key.text().trim();
-        if !key.is_empty() {
-            return Profile::new(
-                config,
-                if self.temporary {
-                    Auth::Session
-                } else {
-                    Auth::Saved
-                },
-                Some(key.into()),
-            );
-        }
-        let auth = if profile::environment(&config).is_some() {
-            Auth::Environment
-        } else {
-            Auth::None
-        };
-        Profile::new(config, auth, None)
+        connection(config, old, self.reuse, self.key.text(), self.temporary)
     }
 
     fn input(&mut self, event: Event) {

@@ -1,6 +1,7 @@
 mod demo;
 #[cfg(target_os = "macos")]
 mod desktop;
+mod providers;
 mod task;
 mod terminal;
 mod tui;
