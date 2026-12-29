@@ -71,3 +71,27 @@ fn choose_an_id_select_session_only_and_return_a_usable_connection() -> Result<(
     assert!(profile.auth() == Auth::Session);
     Ok(())
 }
+
+#[test]
+fn pasted_model_filter_is_editable_and_never_submits_the_form() -> Result<()> {
+    let mut s = wizard();
+    s.input(key(K::Char('3')))?;
+    s.models = Some(Models {
+        ids: vec!["alpha".into(), "beta".into(), "gamma".into()],
+        query: String::new(),
+        selected: 0,
+    });
+    s.input(key(K::End))?;
+    assert!(screen(&s, 80, 24).contains("03 / 03"));
+    assert!(matches!(
+        s.input(Event::Paste(" BETA\n".into()))?,
+        Action::Wait
+    ));
+    assert!(screen(&s, 40, 14).contains("01 / 01"));
+    assert_eq!(s.models.as_ref().unwrap().matches(), ["beta"]);
+    s.input(Event::Key(KeyEvent::new(K::Char('u'), M::CONTROL)))?;
+    s.input(key(K::End))?;
+    assert!(matches!(s.input(key(K::Enter))?, Action::Wait));
+    assert_eq!(s.form.as_ref().unwrap().model.text(), "gamma");
+    Ok(())
+}

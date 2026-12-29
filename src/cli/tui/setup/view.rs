@@ -47,7 +47,29 @@ impl Setup<'_> {
         if let Some(models) = &self.models {
             let filtered = models.matches();
             put(f, x, top, w, "选择模型", bold(TEXT));
-            put(f, x, top + 2, w, &format!("›  {}▏", models.query), MINT);
+            let position = format!(
+                "{:02} / {:02}",
+                (models.selected + 1).min(filtered.len()),
+                filtered.len()
+            );
+            put(f, x + w - position.len() as u16, top, w, &position, MINT);
+            fill(f, Rect::new(x, top + 2, w, 1), PANEL);
+            put(f, x + 1, top + 2, 2, "/", MINT);
+            let (query, cursor) = super::Editor::new(&models.query).field(w - 5, false);
+            let prompt = if query.is_empty() {
+                "输入或粘贴模型 ID 来筛选"
+            } else {
+                &query
+            };
+            put(
+                f,
+                x + 4,
+                top + 2,
+                w - 5,
+                prompt,
+                if query.is_empty() { MUTED } else { TEXT },
+            );
+            f.set_cursor_position((x + 4 + cursor, top + 2));
             let count = (area.height - top - 8).min(14) as usize;
             let start = models.selected.saturating_sub(count - 1);
             for (i, id) in filtered.iter().enumerate().skip(start).take(count) {
@@ -67,7 +89,11 @@ impl Setup<'_> {
                 x,
                 top + count as u16 + 5,
                 w,
-                "输入筛选   ↑↓ 选择   Enter 使用   Esc 返回",
+                if w >= 46 {
+                    "↑↓ 选择   Enter 使用   Ctrl+U 清空   Esc 返回"
+                } else {
+                    "↑↓ 选择   Enter 使用   Esc 返回"
+                },
                 SOFT,
             );
         } else if let Some(form) = &self.form {

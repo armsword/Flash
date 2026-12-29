@@ -264,11 +264,15 @@ enum Action {
 
 impl Setup<'_> {
     fn input(&mut self, event: Event) -> Result<Action> {
-        if let Event::Paste(_) = event {
-            if let Some(form) = &mut self.form
-                && self.models.is_none()
-            {
-                form.input(event);
+        if let Event::Paste(text) = event {
+            if let Some(models) = &mut self.models {
+                let query = text.trim();
+                if models.query.len() + query.len() <= 512 {
+                    models.query.push_str(&single(query));
+                    models.selected = 0;
+                }
+            } else if let Some(form) = &mut self.form {
+                form.input(Event::Paste(text));
                 self.error.clear();
             }
             return Ok(Action::Wait);
@@ -284,6 +288,12 @@ impl Setup<'_> {
         if let Some(models) = &mut self.models {
             match key.code {
                 K::Esc => self.models = None,
+                K::Home => models.selected = 0,
+                K::End => models.selected = models.matches().len().saturating_sub(1),
+                K::Char('u') if ctrl => {
+                    models.query.clear();
+                    models.selected = 0;
+                }
                 K::Up => models.selected = models.selected.saturating_sub(1),
                 K::Down => {
                     models.selected =
@@ -301,7 +311,7 @@ impl Setup<'_> {
                     models.query.pop();
                     models.selected = 0;
                 }
-                K::Char(c) if !ctrl => {
+                K::Char(c) if !ctrl && models.query.len() + c.len_utf8() <= 512 => {
                     models.query.push(c);
                     models.selected = 0;
                 }
