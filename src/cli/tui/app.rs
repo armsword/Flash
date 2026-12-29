@@ -857,7 +857,13 @@ impl App {
             )));
         } else if run.mode == Mode::Verify {
             let status = match run.passed {
+                Some(true) if run.tree == run.base => {
+                    Message::Note("检查通过 · 没有文件改动".into())
+                }
                 Some(true) => Message::Note("检查通过 · Ctrl+G 审阅当前补丁".into()),
+                Some(false) if self.check.is_none() => Message::Problem(
+                    "检查失败 · 可继续描述如何修复，或用 /check 重新设置检查".into(),
+                ),
                 Some(false) => {
                     Message::Problem("检查失败 · 可继续描述如何修复，或用 /verify 重试".into())
                 }

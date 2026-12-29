@@ -188,7 +188,10 @@ impl App {
         } else if self.scroll != 0 {
             (format!("↑  距底部 {} 行   Esc 返回", self.scroll), MUTED)
         } else if self.draft.is_some() {
-            ("●  待审阅   Ctrl+G 查看补丁   /apply 应用".into(), PEACH)
+            (
+                "●  待审阅   Ctrl+G 查看补丁   Ctrl+O 执行记录".into(),
+                PEACH,
+            )
         } else if self.latest.is_some() {
             ("Ctrl+O  查看执行记录".into(), MUTED)
         } else {

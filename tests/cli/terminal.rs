@@ -361,3 +361,32 @@ fn cancelling_initial_setup_exits_without_entering_an_unconfigured_chat() {
     t.see("选择模型服务");
     t.quit();
 }
+
+#[test]
+fn failed_verification_offers_review_without_an_apply_shortcut() {
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[("write", "create", json!({"path":"note","content":"hi"}))],
+        ),
+        response("已提议", &[]),
+    ]);
+    let mut t = Terminal::connect(&f, &url);
+    t.send("新建文件\r");
+    t.see("待审阅");
+    t.send("/check false\r");
+    t.see("允许执行");
+    t.send("y");
+    t.see("检查失败");
+    t.see("Ctrl+O 执行记录");
+    assert!(!t.parser.screen().contents().contains("/apply"));
+    t.send("\x07");
+    t.see("此任务尚不能应用");
+    t.send("ay");
+    t.send("\x1b");
+    t.see("检查失败");
+    t.quit();
+    assert!(!f.root.path().join("note").exists());
+    assert_eq!(server.join().unwrap().len(), 2);
+}
