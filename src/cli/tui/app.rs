@@ -366,7 +366,9 @@ impl App {
                             return Err(e);
                         }
                         self.rows.push(Message::Problem(format!("{e:#}")));
-                        if self.editor.text().is_empty() && !input.starts_with('/') {
+                        if self.editor.text().is_empty()
+                            && (!input.starts_with('/') || input.starts_with("/fix "))
+                        {
                             self.editor = Editor::new(&input);
                         }
                     }

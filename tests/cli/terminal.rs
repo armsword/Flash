@@ -390,3 +390,23 @@ fn failed_verification_offers_review_without_an_apply_shortcut() {
     assert!(!f.root.path().join("note").exists());
     assert_eq!(server.join().unwrap().len(), 2);
 }
+
+#[test]
+fn repair_prompt_survives_read_only_mode_and_check_cancellation() {
+    let f = Fixture::new();
+    let mut t = Terminal::connect(&f, "http://127.0.0.1:1/v1");
+    t.send("\x1b[Z");
+    t.see("只读");
+    t.paste("/fix 保留这条修复说明");
+    t.send("\r");
+    t.see("请按 Shift+Tab");
+    t.see("/fix 保留这条修复说明");
+    t.send("\x1b[Z\r");
+    t.see("设置检查命令");
+    t.send("\x1b");
+    t.see("/fix 保留这条修复说明");
+    t.send("\x03");
+    t.see("输入消息");
+    t.quit();
+    assert!(f.json(&["runs"]).as_array().unwrap().is_empty());
+}
