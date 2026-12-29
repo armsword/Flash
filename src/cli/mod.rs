@@ -1,4 +1,5 @@
 mod demo;
+mod task;
 mod terminal;
 
 use anyhow::{Context, Result};
@@ -7,7 +8,7 @@ use flash::{
     model::Model,
     project::Project,
     review::Summary,
-    run::{Driver, Log, State},
+    run::{Driver, Log, Mode, State},
 };
 use std::{env, path::PathBuf};
 pub use terminal::clean;
@@ -32,6 +33,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Propose a change in a private snapshot
+    Run {
+        #[command(flatten)]
+        task: task::Task,
+        /// Run this shell command on model-edited code with your OS privileges
+        #[arg(long)]
+        check: Option<String>,
+        /// Limit each check in seconds
+        #[arg(long, default_value_t = 120)]
+        check_timeout: u64,
+    },
+    /// Inspect the repository with read-only tools
+    Ask(task::Task),
     /// Repair a Rust example offline using real checks
     Demo,
     /// List runs for this checkout, most recently updated first
@@ -112,6 +126,20 @@ pub async fn run() -> Result<u8> {
     let cli = Cli::parse();
     let project = Project::open(&cli.directory, &home()?)?;
     match cli.command {
+        Command::Run {
+            task,
+            check,
+            check_timeout,
+        } => {
+            let (spec, model) = task.prepare(&project, Mode::Propose, check, check_timeout)?;
+            let (id, log) = project.create(spec)?;
+            return execute(&project, id, log, model, cli.json).await;
+        }
+        Command::Ask(task) => {
+            let (spec, model) = task.prepare(&project, Mode::Ask, None, 120)?;
+            let (id, log) = project.create(spec)?;
+            return execute(&project, id, log, model, cli.json).await;
+        }
         Command::Demo => {
             let (id, log) = project.create(demo::spec(&project.store)?)?;
             return execute(&project, id, log, demo::Demo, cli.json).await;

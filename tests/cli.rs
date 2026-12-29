@@ -73,3 +73,117 @@ fn demo_is_self_contained_and_replayable() {
     assert!(patch.contains("+    items.div_ceil(page_size)"));
     assert_eq!(fs::read_dir(fixture.root.path()).unwrap().count(), 1);
 }
+
+fn response(content: &str, calls: &[(&str, &str, Value)]) -> Value {
+    serde_json::json!({
+        "choices":[{"message":{"content":content,"tool_calls":calls.iter().map(|(id,name,args)|serde_json::json!({
+            "id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}
+        })).collect::<Vec<_>>()},"finish_reason":if calls.is_empty(){"stop"}else{"tool_calls"}}],
+        "usage":{"prompt_tokens":120,"completion_tokens":24}
+    })
+}
+
+fn serve(replies: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let mut requests = vec![];
+        for reply in replies {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut headers).unwrap() > 0);
+            }
+            assert!(!headers.to_ascii_lowercase().contains("authorization"));
+            let n = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut body = vec![0; n];
+            reader.read_exact(&mut body).unwrap();
+            requests.push(serde_json::from_slice(&body).unwrap());
+            let body = reply.to_string();
+            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        requests
+    });
+    (url, server)
+}
+
+#[test]
+fn loopback_coding_and_read_only_tasks() {
+    use serde_json::json;
+    let f = Fixture::new();
+    fs::write(f.root.path().join("note"), "before").unwrap();
+    fs::write(f.root.path().join(".env"), "never exposed").unwrap();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("read", "read", json!({"path":"note"})),
+                (
+                    "edit",
+                    "edit",
+                    json!({"path":"note","old":"before","new":"after"}),
+                ),
+            ],
+        ),
+        response("fixed", &[]),
+        response(
+            "",
+            &[(
+                "blocked",
+                "create",
+                json!({"path":"blocked","content":"no"}),
+            )],
+        ),
+        response("answered", &[]),
+    ]);
+    let run = f.json(&[
+        "run",
+        "fix it",
+        "--base-url",
+        &url,
+        "--model",
+        "fixture",
+        "--check",
+        "test \"$(cat note)\" = after",
+    ]);
+    assert_eq!(run["status"], "verified");
+    assert_eq!(run["usage"]["prompt_tokens"], 240);
+    assert_eq!(fs::read(f.root.path().join("note")).unwrap(), b"before");
+    let ask = f
+        .flash()
+        .env("OPENAI_API_KEY", "do-not-forward")
+        .args([
+            "ask",
+            "explain",
+            "--base-url",
+            &url,
+            "--model",
+            "fixture",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(ask.status.success(), "{ask:?}");
+    let output: Value = serde_json::from_slice(&ask.stdout).unwrap();
+    assert_eq!(output["status"], "answered");
+    assert_eq!(output["tree"], output["base"]);
+    let requests = server.join().unwrap();
+    assert_eq!(requests[2]["tools"].as_array().unwrap().len(), 4);
+    assert!(
+        requests[3]["messages"]
+            .to_string()
+            .contains("read-only run")
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|r| r.to_string().contains("never exposed"))
+    );
+}
