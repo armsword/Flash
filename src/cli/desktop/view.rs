@@ -50,6 +50,9 @@ fn icon(name: &str) -> Markup {
         }
         "model" => "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5",
         "copy" => "M5 14H4V4h10v1 M9 9h11v11H9z",
+        "help" => {
+            "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.24c-1.2 1-2 1.3-2 2.76m0 3h.01"
+        }
         "sun" => {
             "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19m0-14-1.4 1.4M6.4 17.6 5 19"
         }
@@ -92,6 +95,7 @@ pub(super) fn page() -> String {
                         (control("collapse","panel","展开侧栏  ⌘B"))
                         #top {}
                         #change {}
+                        (control("help","help","快速上手与快捷键  ⌘/"))
                         label.appearance.bare title="外观" {
                             (icon("sun"))
                             select #theme aria-label="外观" {
@@ -359,6 +363,40 @@ impl Desktop {
         }
     }
 
+    fn help(&self) -> Markup {
+        let keys = [
+            ("新对话", "⌘ N"),
+            ("打开项目", "⌘ O"),
+            ("搜索会话", "⌘ K"),
+            ("模型与账号", "⌘ ,"),
+            ("显示侧栏", "⌘ B"),
+            ("换行", "⇧ ↵"),
+            ("引用文件", "@  Tab"),
+            ("停止或关闭", "Esc"),
+        ];
+        html! {
+            h2 #dialog-title {"快速上手"}
+            .guide {
+                div {(icon("model")) span {"用 ChatGPT 登录，或连接 API 与本地模型。"}}
+                div {(icon("folder")) span {"打开 Git 项目，输入 " b {"@"} " 选择文件。只想了解代码时，可切到「只读」。"}}
+                div {(icon("diff")) span {"在「编程」模式下提出修改要求。审阅补丁，运行检查，确认后再写入项目。"}}
+            }
+            .shortcuts {
+                @for (action, key) in keys {
+                    div {(action) kbd {(key)}}
+                }
+            }
+            .actions {
+                @if self.messages.is_empty() { button.secondary data-do="demo" {(icon("play")) "离线示例"} }
+                @if self.profile.is_none() {
+                    button.primary data-do="settings" {"连接模型"}
+                } @else {
+                    button.primary data-do="dismiss" {"知道了"}
+                }
+            }
+        }
+    }
+
     fn sheet(&self) -> Markup {
         let Some(sheet) = &self.sheet else {
             return html! {};
@@ -368,6 +406,7 @@ impl Desktop {
                 section.sheet role="dialog" aria-modal="true" aria-labelledby="dialog-title" {
                     @if self.status.is_none() || matches!(sheet,Sheet::Api) { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
+                        Sheet::Help => {(self.help())}
                         Sheet::Demo => {
                             .seal {(icon("code"))}
                             h2 #dialog-title {"修复丢失的最后一页"}

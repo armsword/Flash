@@ -74,9 +74,15 @@ fn menus(proxy: EventLoopProxy<NativeEvent>) -> Result<Menu> {
         ],
     )?;
     let window = Submenu::with_items("窗口", true, &[&Native::minimize(Some("最小化"))])?;
-    let menu = Menu::with_items(&[&app, &file, &edit, &window])?;
+    let help = Submenu::with_items(
+        "帮助",
+        true,
+        &[&action("help", "快速上手与快捷键", Code::Slash)],
+    )?;
+    let menu = Menu::with_items(&[&app, &file, &edit, &window, &help])?;
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let command = match event.id().as_ref() {
+            "help" => Request::Help,
             "new" => Request::New,
             "open" => Request::Open,
             "search" => Request::Search,
@@ -87,6 +93,7 @@ fn menus(proxy: EventLoopProxy<NativeEvent>) -> Result<Menu> {
         let _ = proxy.send_event(NativeEvent::Input(command));
     }));
     menu.init_for_nsapp();
+    help.set_as_help_menu_for_nsapp();
     Ok(menu)
 }
 

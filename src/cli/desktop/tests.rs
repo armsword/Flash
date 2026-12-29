@@ -45,6 +45,24 @@ fn text_cannot_navigate_or_create_operator_controls() {
 }
 
 #[test]
+fn quick_start_does_not_replace_a_confirmation_or_reset_an_active_conversation() -> Result<()> {
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    app.request(Request::Help)?;
+    assert!(part(&app, "modal").contains("离线示例"));
+    app.request(Request::Demo)?;
+    app.request(Request::Help)?;
+    assert!(matches!(app.sheet, Some(Sheet::Demo)));
+    app.request(Request::Dismiss)?;
+    app.messages.push(Message::User("keep".into()));
+    app.request(Request::Help)?;
+    assert!(!part(&app, "modal").contains("离线示例"));
+    app.request(Request::Dismiss)?;
+    assert!(part(&app, "transcript").contains("keep"));
+    Ok(())
+}
+
+#[test]
 fn live_tool_output_does_not_retransmit_the_conversation() -> Result<()> {
     let home = tempdir()?;
     let mut app = Desktop::new(home.path().into());
@@ -77,6 +95,8 @@ async fn desktop_previews() -> Result<()> {
         |name: &str, app: &Desktop| std::fs::write(dir.join(format!("{name}.json")), app.frame());
     std::fs::write(dir.join("index.html"), view::page())?;
     save("welcome", &app)?;
+    app.request(Request::Help)?;
+    save("help", &app)?;
     app.request(Request::Settings)?;
     save("settings", &app)?;
     app.request(Request::Api)?;

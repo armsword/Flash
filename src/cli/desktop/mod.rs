@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 enum Request {
     Ready,
     Drag,
+    Help,
     Appearance(library::Appearance),
     New,
     Temporary,
@@ -70,6 +71,7 @@ enum Request {
 }
 
 enum Sheet {
+    Help,
     Demo,
     Restart(resume::Restart),
     Check(check::Check),
@@ -226,6 +228,7 @@ impl Desktop {
         }
         match action {
             Request::New => self.reset(),
+            Request::Help if self.sheet.is_none() => self.sheet = Some(Sheet::Help),
             Request::Temporary if self.library.project.is_none() && self.messages.is_empty() => {
                 self.chat.temporary = !self.chat.temporary;
             }
