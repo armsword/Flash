@@ -73,6 +73,12 @@ fn desktop_previews() -> Result<()> {
     let answer = "把长和宽放在同一个结构体里。把面积计算定义为方法，调用时只需写 `rect.area()`。\n\n```rust\nstruct Rect { width: u32, height: u32 }\n\nimpl Rect {\n    fn area(&self) -> u64 {\n        u64::from(self.width) * u64::from(self.height)\n    }\n}\n```\n\n先转为 **u64** 再相乘，避免两个较大的 u32 相乘时发生溢出。";
     app.messages.push(Message::Answer(answer.into()));
     save("chat", &app)?;
+    let root = repository()?;
+    app.open(Some(root.path()))?;
+    proposal(&mut app)?;
+    save("diff", &app)?;
+    app.request(Request::Review)?;
+    save("confirm", &app)?;
     Ok(())
 }
 
@@ -127,5 +133,65 @@ fn project_history_opens_offline_without_sending_data_or_resuming() -> Result<()
     assert!(closed.library.project.is_none());
     closed.request(Request::Recent("0".into()))?;
     assert_eq!(closed.library.project.unwrap().root, project.root);
+    Ok(())
+}
+
+fn proposal(app: &mut Desktop) -> Result<String> {
+    use flash::{model::Response, run::Event};
+    let project = app.project()?;
+    let store = &project.store;
+    let mut spec = crate::cli::demo::spec(store)?;
+    spec.mode = Mode::Propose;
+    spec.check = None;
+    spec.provider = Profile::chatgpt("sample-model".into())?.config().clone();
+    spec.goal = "在入口打印一行欢迎语".into();
+    let (mut tree, _) = store.capture(&project.root)?;
+    spec.base = store.save(&tree)?;
+    tree.insert(
+        "main.rs".into(),
+        store.entry(b"fn main() {\n    println!(\"Hello, Flash!\");\n}\n", 0o644)?,
+    );
+    spec.start = store.save(&tree)?;
+    let (id, mut log) = project.create(spec)?;
+    log.append(Event::Assistant {
+        reply: Response::new(
+            "已在 `main.rs` 的入口加入欢迎语。可以在右侧检查改动。".into(),
+            vec![],
+        ),
+        elapsed_ms: 2,
+    })?;
+    log.append(Event::Done)?;
+    drop(log);
+    app.restore(&id)?;
+    Ok(id)
+}
+
+#[test]
+fn confirmation_is_bound_to_review_and_checks_for_late_edits() -> Result<()> {
+    let home = tempdir()?;
+    let repo = repository()?;
+    let mut app = Desktop::new(home.path().into());
+    app.request(Request::Folder(repo.path().into()))?;
+    let id = proposal(&mut app)?;
+    let main = repo.path().join("main.rs");
+    assert!(part(&app, "inspector").contains("Hello, Flash!"));
+    assert!(app.request(Request::Publish).is_err());
+    app.request(Request::Review)?;
+    assert!(part(&app, "modal").contains("确认写入"));
+    std::fs::write(&main, "user edit")?;
+    app.request(Request::Publish)?;
+    assert!(part(&app, "modal").contains("冲突"));
+    assert_eq!(std::fs::read_to_string(&main)?, "user edit");
+    std::fs::write(&main, "fn main() {}\n")?;
+    app.request(Request::Review)?;
+    app.request(Request::Publish)?;
+    assert!(std::fs::read_to_string(&main)?.contains("Hello, Flash!"));
+    assert!(app.proposal.as_ref().unwrap().draft().is_none());
+    app.request(Request::New)?;
+    app.request(Request::Restore(id))?;
+    app.request(Request::Review)?;
+    assert!(part(&app, "modal").contains("确认撤销"));
+    app.request(Request::Publish)?;
+    assert_eq!(std::fs::read_to_string(&main)?, "fn main() {}\n");
     Ok(())
 }

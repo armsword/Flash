@@ -1,6 +1,7 @@
 //! Only typed operator actions cross into the controller. The view receives
 //! display fragments and text deltas, never a Profile or a server response.
 mod library;
+mod review;
 mod view;
 mod window;
 pub use window::{in_app_bundle, start};
@@ -30,6 +31,10 @@ enum Request {
     Leave,
     Search,
     Restore(String),
+    Mode,
+    Diff,
+    Review,
+    Publish,
     Settings,
     Login,
     Select(String),
@@ -43,6 +48,7 @@ enum Request {
 }
 
 enum Sheet {
+    Confirm(flash::project::Preview),
     Search,
     Settings,
     Login,
@@ -54,6 +60,9 @@ struct Desktop {
     home: PathBuf,
     profile: Option<Profile>,
     library: library::Library,
+    mode: Mode,
+    proposal: Option<review::Proposal>,
+    show_diff: bool,
     messages: Vec<Message>,
     dialogue: Dialogue,
     sheet: Option<Sheet>,
@@ -122,6 +131,9 @@ impl Desktop {
             home,
             profile,
             library: library::Library::default(),
+            mode: Mode::Propose,
+            proposal: None,
+            show_diff: false,
             messages: vec![],
             dialogue: Dialogue::default(),
             sheet: None,
@@ -134,6 +146,8 @@ impl Desktop {
     fn reset(&mut self) {
         self.messages.clear();
         self.library.clear_turn();
+        self.proposal = None;
+        self.show_diff = false;
         self.dialogue = Dialogue::default();
         self.sheet = None;
         self.generation += 1;
@@ -177,6 +191,16 @@ impl Desktop {
             }
             Request::Search => self.search()?,
             Request::Restore(id) => self.restore(&id)?,
+            Request::Mode => {
+                self.mode = if self.mode == Mode::Ask {
+                    Mode::Propose
+                } else {
+                    Mode::Ask
+                }
+            }
+            Request::Diff => self.show_diff = self.proposal.is_some() && !self.show_diff,
+            Request::Review => self.confirm_change()?,
+            Request::Publish => self.publish()?,
             Request::Settings => self.sheet = Some(Sheet::Settings),
             Request::Dismiss => self.sheet = None,
             Request::Login => {
@@ -216,8 +240,8 @@ impl Desktop {
                             goal: goal.clone(),
                             config: profile.config().clone(),
                             history,
-                            draft: None,
-                            mode: Mode::Ask,
+                            draft: self.proposal.as_ref().and_then(review::Proposal::draft),
+                            mode: self.mode,
                             check: None,
                         },
                     }

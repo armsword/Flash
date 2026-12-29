@@ -164,6 +164,11 @@ impl Desktop {
         let summary = Summary::new(id, &items)?;
         let spec = state.spec;
         self.reset();
+        self.mode = if spec.mode == Mode::Ask {
+            Mode::Ask
+        } else {
+            Mode::Propose
+        };
         if spec.mode != Mode::Demo {
             self.library.origin = Some(spec.provider.clone());
         }
@@ -191,6 +196,7 @@ impl Desktop {
             self.messages
                 .push(Message::Problem(format!("已暂停 · {reason}")));
         }
+        self.changes(&run)?;
         self.library.latest = Some(run);
         self.library.refresh(24)
     }

@@ -1,3 +1,4 @@
+mod changes;
 use super::{Desktop, Message, Sheet, library::name};
 use flash::profile::Auth;
 use maud::{DOCTYPE, Markup, PreEscaped, html};
@@ -6,6 +7,10 @@ use serde_json::json;
 
 fn icon(name: &str) -> Markup {
     let path = match name {
+        "diff" => {
+            "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 10h4m-2-2v4m-2 4h6"
+        }
+        "code" => "m7 6-5 6 5 6m10-12 5 6-5 6M14 4l-4 16",
         "folder" => {
             "M5 5h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 10h18"
         }
@@ -77,8 +82,10 @@ pub(super) fn page() -> String {
                     header data-drag {
                         (control("collapse","panel","展开侧栏  ⌘B"))
                         #top {}
+                        #change {}
                         (control("theme","sun","切换外观"))
                     }
+                    .workspace {
                     section #scroll {
                         #welcome {
                             (PreEscaped(include_str!("landscape.svg")))
@@ -98,6 +105,8 @@ pub(super) fn page() -> String {
                             }
                             #suggestions {}
                         }
+                    }
+                    aside #inspector {}
                     }
                 }
                 #modal {}
@@ -241,7 +250,11 @@ impl Desktop {
     fn tools(&self) -> Markup {
         html! {
             @if self.library.project.is_some() {
-                span.chip.mode {(icon("eye")) "只读"}
+                button.chip.mode data-do="mode" title="切换编程与只读模式" {
+                    @if self.mode==flash::run::Mode::Ask { (icon("eye")) "只读" }
+                    @else { (icon("code")) "编程" }
+                    (icon("down"))
+                }
             } @else {
                 button.chip data-do="open" {(icon("folder")) "打开项目"}
             }
@@ -264,6 +277,7 @@ impl Desktop {
                 section.sheet role="dialog" aria-modal="true" aria-labelledby="dialog-title" {
                     @if self.status.is_none() { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
+                        Sheet::Confirm(preview) => {(changes::confirm(self,preview))}
                         Sheet::Search => {
                             h2 #dialog-title {"搜索项目会话"}
                             @if self.library.project.is_none() {
@@ -350,6 +364,7 @@ impl Desktop {
         let rows = html! { @for msg in &self.messages { (row(msg)) } };
         json!({
             "parts":{
+                "change":self.diff_toggle().into_string(), "inspector":self.diff().into_string(),
                 "rail":self.rail().into_string(), "top":header.into_string(),
                 "greeting":self.hero().into_string(), "tools":self.tools().into_string(),
                 "transcript":rows.into_string(), "modal":self.sheet().into_string(),
