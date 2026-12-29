@@ -302,3 +302,78 @@ fn loopback_budget_pause_resume_and_fork_share_snapshots() {
     assert!(requests[3]["messages"].to_string().contains("one"));
     assert!(!f.root.path().join("first").exists());
 }
+
+#[tokio::test]
+async fn loopback_review_is_private_read_only_and_replays_a_revision() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Child, Stdio};
+    struct Guard(Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let fixture = Fixture::new();
+    fixture.run(&["demo"]);
+    let mut child = Guard(
+        fixture
+            .flash()
+            .args(["web", "--json"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(child.0.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let info: Value = serde_json::from_str(&line).unwrap();
+    let url = info["url"].as_str().unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let home = client.get(url).send().await.unwrap();
+    assert_eq!(home.status(), 200);
+    assert_eq!(home.headers()["cache-control"], "no-store");
+    let html = home.text().await.unwrap();
+    assert!(
+        html.contains("badge pass") && html.contains("items.div_ceil") && !html.contains("<script")
+    );
+    let old = client
+        .get(format!("{url}?at=7"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(old.contains("No file changes") && !old.contains("items.div_ceil"));
+    let patch = client
+        .get(format!("{url}?patch=true"))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        patch.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains(".patch")
+    );
+    assert_eq!(
+        &patch.bytes().await.unwrap()[..],
+        fixture.run(&["diff"]).stdout
+    );
+    assert_eq!(client.post(url).send().await.unwrap().status(), 405);
+    assert_eq!(
+        client
+            .get(url)
+            .header("Host", "not-local.invalid")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let root = reqwest::Url::parse(url).unwrap().join("/").unwrap();
+    assert_eq!(client.get(root).send().await.unwrap().status(), 404);
+}

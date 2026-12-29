@@ -1,6 +1,7 @@
 mod demo;
 mod task;
 mod terminal;
+mod web;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
@@ -66,6 +67,12 @@ enum Command {
         /// Start immediately after this event
         #[arg(long)]
         at: Option<usize>,
+    },
+    /// Serve a private read-only review on 127.0.0.1
+    Web {
+        /// Port number, or 0 to choose an available port
+        #[arg(long, default_value_t = 0)]
+        port: u16,
     },
     /// List runs for this checkout, most recently updated first
     Runs,
@@ -220,6 +227,7 @@ pub async fn run() -> Result<u8> {
             let (next, log) = project.fork(&id, Some(items.len()), task::goal(goal)?)?;
             return execute(&project, next, log, model, cli.json).await;
         }
+        Command::Web { port } => web::start(project, port, cli.json).await?,
         Command::Runs => {
             let mut runs = vec![];
             for id in project.ids()? {
