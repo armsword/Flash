@@ -128,6 +128,9 @@ impl Task {
 }
 
 pub fn client(config: &Config) -> Result<Chat> {
+    if config.base_url == flash::model::codex::ENDPOINT {
+        return Chat::managed(&super::home()?, config);
+    }
     // Never implicitly forward a vendor credential to another origin.
     let url = config.endpoint()?;
     let key = env::var("FLASH_API_KEY").ok().filter(|k| !k.is_empty());

@@ -4,7 +4,7 @@ use super::{editor::Editor, screen::Screen, style::single};
 use anyhow::{Context, Result, ensure};
 use crossterm::event::{Event, KeyCode as K, KeyEvent, KeyModifiers as M};
 use flash::{
-    model::Config,
+    model::{Config, codex},
     profile::{self, Auth, DEEPSEEK, OPENAI, Profile},
 };
 use std::{env, path::Path};
@@ -48,7 +48,7 @@ const PROVIDERS: [Provider; 4] = [
 fn provider(url: &str) -> usize {
     match url.trim_end_matches('/') {
         DEEPSEEK => 0,
-        OPENAI => 1,
+        OPENAI | codex::ENDPOINT => 1,
         s if s.starts_with("http://localhost:")
             || s.starts_with("http://127.0.0.1:")
             || s.starts_with("http://[::1]:") =>
@@ -88,7 +88,9 @@ impl Form {
         let mut model = preset.model.to_string();
         let mut structured = false;
         let mut reuse = false;
-        if let Some(old) = current.filter(|p| provider(&p.config().base_url) == index) {
+        if let Some(old) =
+            current.filter(|p| p.auth() != Auth::ChatGpt && provider(&p.config().base_url) == index)
+        {
             url.clone_from(&old.config().base_url);
             model.clone_from(&old.config().model);
             structured = old.config().structured;
@@ -428,7 +430,7 @@ pub async fn configure(
                 }
             }
             Ok(Action::Discover(profile)) => {
-                let client = profile.client()?;
+                let client = profile.connect(home)?;
                 let request = client.models();
                 tokio::pin!(request);
                 loop {

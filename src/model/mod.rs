@@ -1,6 +1,8 @@
 //! The model boundary is a complete assistant message. Partial text is for
 //! display only. No credentials or network clients are serialized.
+mod chat;
 pub mod codex;
+pub use chat::Chat;
 mod structured;
 mod wire;
 use crate::tools::{Call, Policy, definitions};
@@ -87,7 +89,7 @@ impl fmt::Display for Transient {
 }
 impl std::error::Error for Transient {}
 
-pub struct Chat {
+struct Http {
     client: Client,
     config: Config,
     url: Url,
@@ -120,6 +122,9 @@ impl Config {
             (1..=3600).contains(&self.request_timeout),
             "request timeout must be 1..3600 seconds"
         );
+        if self.base_url == codex::ENDPOINT {
+            return Ok(Url::parse(codex::ENDPOINT)?);
+        }
         let mut url = Url::parse(&self.base_url).context("invalid model base URL")?;
         ensure!(
             url.username().is_empty()
@@ -142,7 +147,7 @@ impl Config {
     }
 }
 
-impl Chat {
+impl Http {
     pub fn new(config: Config, key: Option<String>) -> Result<Self> {
         let url = config.endpoint()?;
         let client = Client::builder()
@@ -169,7 +174,7 @@ fn network(err: reqwest::Error) -> anyhow::Error {
     }
 }
 
-impl Model for Chat {
+impl Model for Http {
     async fn complete(
         &mut self,
         messages: &[Value],
@@ -188,7 +193,7 @@ impl Model for Chat {
     }
 }
 
-impl Chat {
+impl Http {
     async fn generate(
         &self,
         messages: &[Value],

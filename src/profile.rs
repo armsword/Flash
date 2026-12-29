@@ -1,6 +1,6 @@
 //! The interactive connection is independent of Git and of the run store.
 //! Only the public model configuration may cross the boundary into a Spec.
-use crate::model::{Chat, Config};
+use crate::model::{Chat, Config, codex};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,6 +22,8 @@ pub enum Auth {
     Environment,
     Saved,
     Session,
+    #[serde(rename = "chatgpt")]
+    ChatGpt,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,7 +104,15 @@ impl Profile {
             !config.model.chars().any(char::is_control) && config.model.len() <= 512,
             "模型 ID 无效"
         );
+        ensure!(
+            (config.base_url == codex::ENDPOINT) == (auth == Auth::ChatGpt),
+            "ChatGPT 登录与服务地址不匹配"
+        );
         let key = match auth {
+            Auth::ChatGpt => {
+                ensure!(key.is_none(), "ChatGPT 登录不能保存 API Key");
+                None
+            }
             Auth::Environment => Some(env::var(
                 environment(&config).context("未找到对应服务的环境变量")?,
             )?),
@@ -119,6 +129,20 @@ impl Profile {
             );
         }
         Ok(Self { config, auth, key })
+    }
+
+    pub fn chatgpt(model: String) -> Result<Self> {
+        Self::new(
+            Config {
+                base_url: codex::ENDPOINT.into(),
+                model,
+                request_timeout: crate::model::default_request_timeout(),
+                max_output_tokens: None,
+                structured: false,
+            },
+            Auth::ChatGpt,
+            None,
+        )
     }
 
     pub fn config(&self) -> &Config {
@@ -138,6 +162,22 @@ impl Profile {
 
     pub fn client(&self) -> Result<Chat> {
         Chat::new(self.config.clone(), self.key.clone())
+    }
+
+    pub fn connect(&self, home: &Path) -> Result<Chat> {
+        if self.auth == Auth::ChatGpt {
+            Chat::managed(home, &self.config)
+        } else {
+            self.client()
+        }
+    }
+
+    /// Logging out of ChatGPT must leave any currently selected API profile alone.
+    pub fn forget_chatgpt(home: &Path) -> Result<()> {
+        if Self::load(home)?.is_some_and(|p| p.auth == Auth::ChatGpt) {
+            fs::remove_file(directory(home)?.join("model.json"))?;
+        }
+        Ok(())
     }
 
     pub fn save(&self, home: &Path) -> Result<()> {
@@ -234,6 +274,27 @@ mod tests {
             request_timeout: 30,
             max_output_tokens: None,
         }
+    }
+
+    #[test]
+    fn managed_login_remembers_only_a_provider_and_cannot_be_redirected() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let selected = Profile::chatgpt("model-name".into())?;
+        selected.save(home)?;
+        let saved = Profile::load(home)?.unwrap();
+        assert!(saved.auth() == Auth::ChatGpt && saved.key.is_none());
+        assert_eq!(saved.config().model, "model-name");
+        assert!(saved.with_model(config()).is_err());
+        assert!(Profile::new(config(), Auth::ChatGpt, None).is_err());
+        assert!(Profile::new(saved.config().clone(), Auth::Saved, Some("unused".into())).is_err());
+        assert!(Chat::new(saved.config().clone(), Some("unused".into())).is_err());
+        Profile::forget_chatgpt(home)?;
+        assert!(Profile::load(home)?.is_none());
+        Profile::new(config(), Auth::None, None)?.save(home)?;
+        Profile::forget_chatgpt(home)?;
+        assert_eq!(Profile::load(home)?.unwrap().config(), &config());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]

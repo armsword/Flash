@@ -537,7 +537,7 @@ impl App {
                 "历史任务使用不同服务。为避免转发记录，请用 /new 开始新对话"
             );
         }
-        let client = profile.client()?;
+        let client = profile.connect(&self.home)?;
         let history = self.history.clone();
         let goal = repair.unwrap_or(input).to_owned();
         let job = if let Some(project) = self.project.clone() {
@@ -609,7 +609,7 @@ impl App {
                     "恢复需要原模型 {} 和工具模式。用 /model 切换，或按 ↑ 重新发送",
                     config.model
                 );
-                Some(profile.with_model(config.clone())?.client()?)
+                Some(profile.with_model(config.clone())?.connect(&self.home)?)
             }
             Mode::Verify | Mode::Demo => None,
         };

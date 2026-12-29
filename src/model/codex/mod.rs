@@ -14,6 +14,9 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+/// A local provider identifier in run specs. This is never an HTTP URL.
+pub const ENDPOINT: &str = "codex://chatgpt";
+
 #[derive(Clone)]
 pub struct Codex {
     home: PathBuf,
