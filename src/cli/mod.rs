@@ -1,4 +1,6 @@
 mod demo;
+#[cfg(target_os = "macos")]
+mod desktop;
 mod task;
 mod terminal;
 mod tui;
@@ -37,6 +39,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the Flash desktop app
+    #[cfg(target_os = "macos")]
+    Desktop,
     /// Configure the interactive model and credentials
     Setup,
     /// Propose a change in a private snapshot
@@ -246,6 +251,12 @@ async fn watch(
 
 pub async fn run() -> Result<u8> {
     let cli = Cli::parse();
+    #[cfg(target_os = "macos")]
+    if matches!(cli.command, Some(Command::Desktop))
+        || (cli.command.is_none() && desktop::in_app_bundle())
+    {
+        return desktop::start(home()?);
+    }
     let Some(command) = cli.command else {
         if !io::stdin().is_terminal()
             || !io::stdout().is_terminal()
@@ -262,6 +273,8 @@ pub async fn run() -> Result<u8> {
     }
     let project = Project::open(&cli.directory, &home()?)?;
     match command {
+        #[cfg(target_os = "macos")]
+        Command::Desktop => unreachable!(),
         Command::Setup => unreachable!(),
         Command::Run { task, coding } => {
             let (spec, model) = task.prepare(&project, Some(coding))?;

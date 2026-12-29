@@ -1,0 +1,286 @@
+use super::{Desktop, Message, Sheet};
+use flash::profile::Auth;
+use maud::{DOCTYPE, Markup, PreEscaped, html};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use serde_json::json;
+
+fn icon(name: &str) -> Markup {
+    let path = match name {
+        "panel" => {
+            "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z M9 4v16"
+        }
+        "new" => {
+            "M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6 M10 11l8-8 3 3-8 8-4 1 1-4Z"
+        }
+        "chat" => {
+            "M20.5 11.5c0 4.6-3.8 8.1-8.6 8.1a9 9 0 0 1-4.1-1l-4.3 1.6 1.2-4.4A7.3 7.3 0 0 1 3.4 11.5 8.2 8.2 0 0 1 12 3.4c4.7 0 8.5 3.6 8.5 8.1Z"
+        }
+        "settings" => {
+            "M3 7h3m4 0h11M3 17h11m4 0h3 M6 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M14 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
+        }
+        "down" => "m7 10 5 5 5-5",
+        "back" => "m10 6-6 6 6 6 M4 12h16",
+        "right" => "m9 6 6 6-6 6",
+        "arrow" => "M4 12h16m-6-6 6 6-6 6",
+        "up" => "M12 20V4m-7 7 7-7 7 7",
+        "close" => "m6 6 12 12M18 6 6 18",
+        "check" => "m4 12 5 5L20 6",
+        "external" => {
+            "M13 4h7v7M20 4 10 14 M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"
+        }
+        "model" => "m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5",
+        "copy" => "M5 14H4V4h10v1 M9 9h11v11H9z",
+        "sun" => {
+            "M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19m0-14-1.4 1.4M6.4 17.6 5 19"
+        }
+        "browser" => "M3 6q0-2 2-2h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2ZM3 9h18M6.5 6.5h.1m2.6 0h.1",
+        _ => "",
+    };
+    html! {svg class="icon" viewBox="0 0 24 24" aria-hidden="true" {path d=(path){}}}
+}
+
+fn bolt() -> Markup {
+    html! {
+        svg class="bolt" viewBox="0 0 32 32" aria-hidden="true" {
+            path d="M15.1 2h12L16.6 13.3h9.6L9.1 30l3.6-12H4.5Z" fill="currentColor" {}
+            path d="m4.5 18 12.1-4.7 9.6 0-13.5 4.7Z" fill="#000" opacity=".14" {}
+        }
+    }
+}
+
+fn control(action: &str, name: &str, label: &str) -> Markup {
+    html! {button.bare data-do=(action) aria-label=(label) title=(label) {(icon(name))}}
+}
+
+pub(super) fn page() -> String {
+    html! {
+        (DOCTYPE)
+        html lang="zh-CN" {
+            head {
+                meta charset="utf-8";
+                meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+                title {"Flash"}
+                style {(PreEscaped(include_str!("screen.css")))}
+            }
+            body {
+                aside #side {
+                    .traffic data-drag { (control("collapse","panel","收起侧栏  ⌘B")) }
+                    nav #rail {}
+                }
+                main {
+                    header data-drag {
+                        (control("collapse","panel","展开侧栏  ⌘B"))
+                        #top {}
+                        (control("theme","sun","切换外观"))
+                    }
+                    section #scroll {
+                        #welcome {
+                            (PreEscaped(include_str!("landscape.svg")))
+                            #greeting {}
+                        }
+                        #stream {
+                            #transcript {}
+                            #activity aria-live="polite" {
+                                #partial {}
+                                .pending { .spinner {} span #status {} }
+                            }
+                        }
+                        #dock {
+                            #editor {
+                                textarea #prompt rows="2" aria-label="对话" placeholder="想一起做点什么？" spellcheck="false" autocomplete="off" {}
+                                #tools {}
+                            }
+                            #suggestions {}
+                        }
+                    }
+                }
+                #modal {}
+                #notice role="alert" {}
+            }
+        }
+    }.into_string()
+}
+
+fn markdown(text: &str) -> Markup {
+    // The model controls only text and built-in formatting. Disallow raw
+    // HTML, links, image loading and attributes, including in nested blocks.
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let events = Parser::new_ext(text, options).filter_map(|event| match event {
+        Event::Html(s) | Event::InlineHtml(s) => Some(Event::Text(s)),
+        Event::Start(Tag::Link { .. } | Tag::Image { .. })
+        | Event::End(TagEnd::Image | TagEnd::Link) => None,
+        other => Some(other),
+    });
+    let mut out = String::new();
+    pulldown_cmark::html::push_html(&mut out, events);
+    PreEscaped(out)
+}
+
+fn row(msg: &Message) -> Markup {
+    match msg {
+        Message::User(text) => html! {.question {(text)}},
+        Message::Answer(text) if !text.trim().is_empty() => html! {
+            article {
+                .byline {(bolt()) "Flash"}
+                .answer {(markdown(text))}
+                (control("copy","copy","复制回答"))
+            }
+        },
+        Message::Tool {
+            name,
+            target,
+            ok,
+            detail,
+        } => html! {
+            details.tool.error[!*ok] { summary {(icon(if *ok {"check"} else {"close"})) (name) " " (target)} pre {(detail)} }
+        },
+        Message::Note(s) => html! {.note {(s)}},
+        Message::Problem(s) => html! {.note.error {(s)}},
+        Message::Answer(_) => html! {},
+    }
+}
+
+fn login() -> Markup {
+    html! {button.primary data-do="login" {"使用 ChatGPT 登录" (icon("arrow"))}}
+}
+
+impl Desktop {
+    fn managed(&self) -> bool {
+        self.profile
+            .as_ref()
+            .is_some_and(|p| p.auth() == Auth::ChatGpt)
+    }
+
+    fn title(&self) -> &str {
+        self.messages
+            .iter()
+            .find_map(|msg| match msg {
+                Message::User(text) => text.lines().next(),
+                _ => None,
+            })
+            .unwrap_or("新对话")
+    }
+
+    fn rail(&self) -> Markup {
+        html! {
+            .brand { (bolt()) "Flash" }
+            button.item data-do="new" {(icon("new")) "新对话" kbd {"⌘ N"}}
+            .group { "当前会话" }
+            .threads {
+                button.item.current data-do="focus" {(icon("chat")) span.cut {(self.title())}}
+            }
+            button.account data-do="settings" title="模型与账号  ⌘," {
+                .avatar.live[self.profile.is_some()] {(icon("model"))}
+                .cut { b {(self.model().unwrap_or("连接模型"))}
+                    small { @if self.managed() {"OpenAI · ChatGPT"} @else if self.profile.is_some() {"模型设置"} @else {"尚未配置"} }
+                }
+                (icon("settings"))
+            }
+        }
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.profile.as_ref().map(|p| p.config().model.as_str())
+    }
+
+    fn hero(&self) -> Markup {
+        html! {
+            @if self.profile.is_none() {
+                h1 {"你好，我是 Flash"}
+                p {"登录 OpenAI 账号，开始第一段对话。"}
+                .actions { (login()) }
+            } @else {
+                h1 {"今天想做点什么？"}
+            }
+        }
+    }
+
+    fn tools(&self) -> Markup {
+        html! {
+            button.chip data-do="settings" { (icon("model")) span.cut {(self.model().unwrap_or("选择模型"))} (icon("down")) }
+            .spacer {}
+            @if self.status.is_some() {
+                button.send data-do="stop" aria-label="停止" title="停止  Esc" { i {} }
+            } @else {
+                button.send data-do="send" aria-label="发送" title="发送  ↵" {(icon("up"))}
+            }
+        }
+    }
+
+    fn sheet(&self) -> Markup {
+        let Some(sheet) = &self.sheet else {
+            return html! {};
+        };
+        html! {
+            .scrim {
+                section.sheet role="dialog" aria-modal="true" aria-labelledby="dialog-title" {
+                    @if self.status.is_none() { (control("dismiss","close","关闭  Esc")) }
+                    @match sheet {
+                        Sheet::Settings => {
+                            h2 #dialog-title {"模型与账号"}
+                            @if let Some(name) = self.model() {
+                                .setting { (icon("model")) b.cut {(name)} .spacer {} small {"当前模型"} }
+                            }
+                            @if self.managed() {
+                                button.option data-do="login" {(icon("model")) "切换 ChatGPT 模型" (icon("right"))}
+                                button.option.danger data-do="logout" {"退出 ChatGPT 登录"}
+                            } @else {
+                                p {"在默认浏览器中登录 OpenAI。Flash 不会读取你的密码。"}
+                                (login())
+                            }
+                        }
+                        Sheet::Login => {
+                            .seal {(icon("browser"))}
+                            h2 #dialog-title {"在浏览器中继续"}
+                            p {"完成 ChatGPT 登录后，回到这里选择模型。"}
+                            button.secondary data-do="stop" {"取消登录"}
+                        }
+                        Sheet::Models(list) => {
+                            h2 #dialog-title {"选择 ChatGPT 模型"}
+                            p {"来自你的 OpenAI 账号"}
+                            .options {
+                                @for name in list {
+                                    button.option data-do="select" data-value=(name) {
+                                        (icon("model")) span.cut {(name)}
+                                        (icon(if Some(name.as_str())==self.model() {"check"} else {"right"}))
+                                    }
+                                }
+                            }
+                        }
+                        Sheet::Logout => {
+                            h2 #dialog-title {"退出 ChatGPT 登录？"}
+                            p {"只退出 Flash 使用的账号。其他应用不受影响。"}
+                            .actions {
+                                button.secondary data-do="dismiss" {"取消"}
+                                button.primary data-do="confirmLogout" {"退出登录"}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn frame(&self) -> String {
+        let notice = html! {
+            @if let Some(text) = &self.error { .toast { span {(text)} (control("dismiss","close","关闭提示")) } }
+        };
+        let suggestions = html! {
+            button.suggestion data-do="fill" {"帮我设计一个 Rust 命令行工具"}
+            button.suggestion data-do="fill" {"解释这段代码"}
+        };
+        let header = html! { span.cut {(self.title())} };
+        let rows = html! { @for msg in &self.messages { (row(msg)) } };
+        json!({
+            "parts":{
+                "rail":self.rail().into_string(), "top":header.into_string(),
+                "greeting":self.hero().into_string(), "tools":self.tools().into_string(),
+                "transcript":rows.into_string(), "modal":self.sheet().into_string(),
+                "suggestions":suggestions.into_string(), "notice":notice.into_string(),
+            },
+            "connected":self.profile.is_some(), "empty":self.messages.is_empty(),
+            "generation":self.generation, "status":self.status,
+        })
+        .to_string()
+    }
+}

@@ -10,7 +10,7 @@ mod setup;
 mod style;
 mod transcript;
 mod view;
-mod worker;
+pub(super) mod worker;
 
 use anyhow::Result;
 use flash::profile::Profile;

@@ -1,0 +1,310 @@
+//! Only typed operator actions cross into the controller. The view receives
+//! display fragments and text deltas, never a Profile or a server response.
+mod view;
+mod window;
+pub use window::{in_app_bundle, start};
+
+use super::tui::worker::{Job, Message, Outcome, Update};
+use anyhow::{Context, Result, ensure};
+use flash::{
+    model::codex::Codex,
+    profile::{Auth, Profile},
+    run::Dialogue,
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::{path::PathBuf, process::Command};
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Deserialize)]
+#[serde(tag = "action", content = "value", rename_all = "camelCase")]
+enum Request {
+    Ready,
+    Drag,
+    New,
+    Settings,
+    Login,
+    Select(String),
+    Logout,
+    ConfirmLogout,
+    Dismiss,
+    Send(String),
+    Stop,
+    #[serde(skip)]
+    Quit,
+}
+
+enum Sheet {
+    Settings,
+    Login,
+    Models(Vec<String>),
+    Logout,
+}
+
+struct Desktop {
+    home: PathBuf,
+    profile: Option<Profile>,
+    messages: Vec<Message>,
+    dialogue: Dialogue,
+    sheet: Option<Sheet>,
+    error: Option<String>,
+    status: Option<String>,
+    generation: u64,
+}
+
+enum Work {
+    Login(Codex),
+    Logout(Codex),
+    Run(Box<Job>, String),
+}
+
+enum Completion {
+    Catalog(Option<Vec<String>>),
+    LoggedOut,
+    Answer(Outcome, String),
+}
+
+impl Work {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Login(_) => "正在等待浏览器授权",
+            Self::Logout(_) => "正在退出登录",
+            Self::Run(..) => "正在准备",
+        }
+    }
+
+    async fn execute(
+        self,
+        tx: mpsc::UnboundedSender<Update>,
+        stop: oneshot::Receiver<()>,
+    ) -> Result<Completion> {
+        Ok(match self {
+            Self::Login(account) => {
+                let list = account
+                    .login(
+                        |url| {
+                            let status =
+                                Command::new("/usr/bin/open").arg(url.as_str()).status()?;
+                            ensure!(status.success(), "请检查系统默认浏览器");
+                            Ok(())
+                        },
+                        stop,
+                    )
+                    .await?;
+                Completion::Catalog(list)
+            }
+            Self::Logout(account) => {
+                account.logout().await?;
+                Completion::LoggedOut
+            }
+            Self::Run(job, text) => Completion::Answer(job.run(tx, stop).await?, text),
+        })
+    }
+}
+
+impl Desktop {
+    fn new(home: PathBuf) -> Self {
+        let (profile, error) = match Profile::load(&home) {
+            Ok(profile) => (profile, None),
+            Err(err) => (None, Some(format!("无法读取模型配置 · {err}"))),
+        };
+        Self {
+            home,
+            profile,
+            messages: vec![],
+            dialogue: Dialogue::default(),
+            sheet: None,
+            error,
+            status: None,
+            generation: 0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.messages.clear();
+        self.dialogue = Dialogue::default();
+        self.sheet = None;
+        self.generation += 1;
+    }
+
+    fn activate(&mut self, profile: Profile) -> Result<()> {
+        profile.save(&self.home)?;
+        if self
+            .profile
+            .as_ref()
+            .is_some_and(|old| old.config().endpoint().ok() != profile.config().endpoint().ok())
+        {
+            self.reset();
+        }
+        self.profile = Some(profile);
+        self.sheet = None;
+        Ok(())
+    }
+
+    fn request(&mut self, action: Request) -> Result<Option<Work>> {
+        match action {
+            Request::Ready => return Ok(None),
+            Request::Dismiss if self.error.is_some() => {
+                self.error = None;
+                return Ok(None);
+            }
+            _ => self.error = None,
+        }
+        match action {
+            Request::New => self.reset(),
+            Request::Settings => self.sheet = Some(Sheet::Settings),
+            Request::Dismiss => self.sheet = None,
+            Request::Login => {
+                let account = Codex::new(&self.home)?;
+                self.sheet = Some(Sheet::Login);
+                return Ok(Some(Work::Login(account)));
+            }
+            Request::Select(model) => {
+                ensure!(
+                    matches!(&self.sheet, Some(Sheet::Models(list)) if list.contains(&model)),
+                    "请从列表中选择模型"
+                );
+                self.activate(Profile::chatgpt(model)?)?;
+            }
+            Request::Logout => self.sheet = Some(Sheet::Logout),
+            Request::ConfirmLogout if matches!(self.sheet, Some(Sheet::Logout)) => {
+                return Ok(Some(Work::Logout(Codex::new(&self.home)?)));
+            }
+            Request::Send(text) if self.sheet.is_none() => {
+                let goal = text.trim().to_owned();
+                ensure!(!goal.is_empty(), "请输入问题");
+                let client = self
+                    .profile
+                    .as_ref()
+                    .context("请先连接模型")?
+                    .connect(&self.home)?;
+                self.messages.push(Message::User(goal.clone()));
+                return Ok(Some(Work::Run(
+                    Box::new(Job::Talk {
+                        client,
+                        history: self.dialogue.clone(),
+                        goal: goal.clone(),
+                    }),
+                    goal,
+                )));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn finish(&mut self, result: Completion) -> Result<()> {
+        match result {
+            Completion::Catalog(Some(list)) => self.sheet = Some(Sheet::Models(list)),
+            Completion::Catalog(None) => self.sheet = None,
+            Completion::LoggedOut => {
+                Profile::forget_chatgpt(&self.home)?;
+                if self
+                    .profile
+                    .as_ref()
+                    .is_some_and(|p| p.auth() == Auth::ChatGpt)
+                {
+                    self.profile = None;
+                    self.reset();
+                }
+                self.sheet = None;
+            }
+            Completion::Answer(Outcome::Text(answer), text) => {
+                self.dialogue.remember(&text, &answer);
+                self.messages.push(Message::Answer(answer));
+            }
+            Completion::Answer(Outcome::Cancelled, _) => self
+                .messages
+                .push(Message::Note("已停止，本轮未加入上下文".into())),
+            Completion::Answer(Outcome::Recorded(_), _) => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, msg: Update, send: &impl Fn(String)) {
+        match msg {
+            Update::Partial(delta) => send(json!({"delta":delta}).to_string()),
+            Update::Status(status) => {
+                send(json!({"status":status}).to_string());
+                self.status = Some(status);
+            }
+            Update::Row(row) => {
+                self.messages.push(row);
+                send(self.frame());
+            }
+        }
+    }
+
+    async fn drive(
+        &mut self,
+        job: Work,
+        events: &mut mpsc::UnboundedReceiver<Request>,
+        send: &impl Fn(String),
+    ) -> bool {
+        self.status = Some(job.label().into());
+        send(self.frame());
+        let (tx, mut updates) = mpsc::unbounded_channel();
+        let (stop, cancel) = oneshot::channel();
+        let mut stop = Some(stop);
+        let mut quit = false;
+        let login = matches!(job, Work::Login(_));
+        let work = job.execute(tx, cancel);
+        tokio::pin!(work);
+        let result = loop {
+            tokio::select! {
+                Some(update) = updates.recv() => self.update(update, send),
+                event = events.recv(), if !quit => {
+                    match event {
+                        Some(Request::Stop) => {}
+                        Some(Request::Quit) | None => quit = true,
+                        _ => continue,
+                    }
+                    if let Some(stop) = stop.take() {
+                        let _ = stop.send(());
+                        self.update(Update::Status("正在停止".into()), send);
+                    }
+                }
+                result = &mut work => break result,
+            }
+        };
+        while let Ok(msg) = updates.try_recv() {
+            self.update(msg, send);
+        }
+        self.status = None;
+        if login && stop.is_none() {
+            self.sheet = None;
+        } else if let Err(e) = result.and_then(|done| self.finish(done)) {
+            if login {
+                self.sheet = Some(Sheet::Settings);
+            }
+            self.error = Some(format!("{e:#}"));
+        }
+        quit
+    }
+}
+
+async fn controller(
+    home: PathBuf,
+    mut events: mpsc::UnboundedReceiver<Request>,
+    send: impl Fn(String),
+) {
+    let mut app = Desktop::new(home);
+    while let Some(event) = events.recv().await {
+        if matches!(event, Request::Quit) {
+            break;
+        }
+        match app.request(event) {
+            Ok(Some(job)) => {
+                if app.drive(job, &mut events, &send).await {
+                    break;
+                }
+            }
+            Err(err) => app.error = Some(format!("{err:#}")),
+            Ok(None) => {}
+        }
+        send(app.frame());
+    }
+}
+
+#[cfg(test)]
+mod tests;
