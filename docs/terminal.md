@@ -26,8 +26,10 @@ without copying run IDs, editing a config file or exporting a patch.
 
 Under **OpenAI**, choose **使用 ChatGPT 登录** to sign in with the
 [official Codex CLI](desktop.md#connect-an-openai-account). Finish the
-browser flow and choose a model. Press `Esc` to cancel. The desktop and
-terminal share the selected model and the Flash-specific login. Choose
+browser flow and choose a model. If it offers [reasoning levels](desktop.md#reasoning-effort),
+use `↑↓` and press `Enter` to save. Use `Home` to select the provider default
+or `Esc` to return to the model list. The desktop and terminal share the
+saved model, reasoning effort and Flash-specific login. Choose
 **使用 API Key** to use the OpenAI API instead.
 
 The API presets start with [deepseek-flash](https://api-docs.deepseek.com/)

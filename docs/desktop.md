@@ -55,6 +55,30 @@ The service must support Chat Completions. A keyless local service is
 supported. Use JSON Schema mode if required by your server. Flash stores a
 new API key in macOS Keychain unless you select **新密钥仅本次使用**.
 
+## Reasoning effort
+
+After ChatGPT sign-in, choose a model and then its reasoning effort.
+If you already selected a model in 0.3.0, click **推理** beside the model
+name in the composer or open **推理强度** with `⌘,`. Use the arrow keys and
+`Enter` or click a level. The draft and conversation stay in place.
+
+![A sample model with extra high selected and Ultra marked as a collaboration mode](images/reasoning.png)
+
+Flash reads the supported levels and the default from
+[the model catalog](https://developers.openai.com/codex/app-server/).
+A model can offer **高** (`high`), **极高** (`xhigh`), **Max** or other levels.
+**模型默认** omits the override. If a saved override is no longer available,
+Flash stops before it sends the next prompt. Choose a supported level to continue.
+
+Some clients offer [Ultra](https://learn.chatgpt.com/docs/agent-configuration/subagents).
+This mode allows automatic delegation. The client chooses the underlying
+reasoning effort. Flash stops a turn if it observes an external tool call.
+For a single high-effort response, choose **Max** when available.
+
+Desktop and terminal use the same saved option on the next launch.
+New messages use the active choice. A resumed task keeps its recorded
+model and effort. The API key and local server forms are unchanged.
+
 ## Work in a project
 
 - Ask a question without a project to chat without file tools. Click

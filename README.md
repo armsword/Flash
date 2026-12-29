@@ -20,6 +20,9 @@ open "$HOME/Applications/Flash.app"
 
 Choose **使用 ChatGPT 登录** to sign in with OpenAI in your browser. Return
 to Flash and pick a model. This path uses the [official Codex CLI](https://developers.openai.com/codex/cli/).
+Click **推理** beside the model name to [choose a reasoning level](docs/desktop.md#reasoning-effort)
+for your next message. The list depends on your account and model.
+
 You can also use an API key or a local service. To try a repair without an
 account, select **先体验一次离线修复**. The example uses scripted decisions
 and runs real Rust tests in a temporary directory.

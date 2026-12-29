@@ -20,6 +20,10 @@ open "$HOME/Applications/Flash.app"
 3. 展开工具记录查看执行结果。点 **改动** 审阅补丁。点 **检查** 确认测试命令。点 **应用到项目** 后核对文件并确认写入。你可以撤销这次写入。
 4. 按 `⌘K` 搜索历史，按 `⌘,` 换模型或退出登录，按 `⌘/` 查看快捷键。
 
+**调整推理强度。** 登录 ChatGPT 后，点输入框下方模型名旁的 **推理**，或按 `⌘,` 选 **推理强度**。Flash 只列出该模型支持的选项，例如高、极高、Max。选 **模型默认** 可跟随服务设置。选定等级后，从下一条消息生效。已有登录可直接使用。
+
+[查看推理强度选择界面](docs/images/reasoning.png)。部分模型还提供 [Ultra 协作模式](https://learn.chatgpt.com/docs/agent-configuration/subagents)。官方客户端可以自动委派子任务。Flash 遇到外部工具调用会停止该轮请求。
+
 想先看效果，点 **先体验一次离线修复**。Flash 会在临时目录里按固定步骤修复一个分页错误，实际运行 Rust 测试。示例不会读取你的项目。
 
 ![离线示例展示首次检查失败、修改一行、再次检查通过。](docs/images/desktop-review.png)
@@ -37,7 +41,7 @@ flash
 
 在 macOS 上，`flash desktop` 会在当前 Git 项目打开桌面窗口。运行 `flash -C /path/to/repo desktop` 可指定项目。直接输入 `flash` 进入[交互式终端](docs/images/flash.png)。
 
-1. 在[首启向导](docs/images/setup.png)里选择 DeepSeek、OpenAI、本地模型或自定义服务。选择 OpenAI 后，可以用 ChatGPT 登录并选择模型。
+1. 在[首启向导](docs/images/setup.png)里选择 DeepSeek、OpenAI、本地模型或自定义服务。选择 OpenAI 后，可以用 ChatGPT 登录并选择模型。如果模型提供推理强度选项，用方向键选择，按 Enter 保存。
 2. 使用 API 时，按提示输入 API Key 和模型 ID。可以按 `Ctrl+L` 获取模型列表，输入或粘贴名称筛选。也可以手填 ID。自定义服务需要兼容 Chat Completions。地址通常填到 `/v1`。
 3. 选择“保存并开始”。首次发送消息时才会请求模型生成回答。按 `/` 查看命令。输入 `/模型` 可以筛选相关命令。
 
