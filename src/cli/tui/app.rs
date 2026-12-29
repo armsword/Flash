@@ -158,7 +158,9 @@ impl App {
         COMMANDS
             .iter()
             .copied()
-            .filter(|(cmd, _)| cmd.starts_with(query))
+            .filter(|(cmd, description)| {
+                cmd.starts_with(query) || (!query.is_ascii() && description.contains(&query[1..]))
+            })
             .collect()
     }
 

@@ -148,3 +148,30 @@ fn a_starter_is_always_editable_before_sending() -> Result<()> {
     assert!(app.rows.is_empty());
     Ok(())
 }
+
+#[test]
+fn suggestions_follow_the_input_and_show_the_selected_position() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = app(tmp.path())?;
+    let mut term = Terminal::new(TestBackend::new(80, 24))?;
+    let mut render = |app: &mut App| -> Result<String> {
+        term.draw(|f| app.draw(f))?;
+        Ok(term
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect())
+    };
+    assert!(render(&mut app)?.contains("Tab 填"));
+    app.input(key(K::Char('你')));
+    assert!(!render(&mut app)?.contains("Tab 填"));
+    app.editor = Editor::new("/");
+    app.input(key(K::Up));
+    assert!(render(&mut app)?.contains(&format!("{0:02} / {0:02}", COMMANDS.len())));
+    app.input(Event::Paste("密钥".into()));
+    assert!(render(&mut app)?.contains("01 / 01"));
+    assert!(matches!(app.input(key(K::Enter)),Intent::Send(s) if s=="/model"));
+    Ok(())
+}

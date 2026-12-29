@@ -40,6 +40,7 @@ impl App {
             brand(f, x, top);
         }
         let y = top + if tall { 7 } else { 0 };
+        let editing = !self.editor.text().is_empty();
         let (title, description) = if self.profile.is_none() {
             ("连接你的模型", "选择服务并填写密钥，或稍后再配置。")
         } else if self.project.is_none() {
@@ -47,6 +48,8 @@ impl App {
                 "想聊点什么？",
                 "当前没有打开项目。用 /open 路径连接 Git 仓库。",
             )
+        } else if editing {
+            ("想在这个项目里做什么？", "用 @ 引用文件。按 Ctrl+J 换行。")
         } else {
             ("想在这个项目里做什么？", "输入任务，或从下面的示例开始。")
         };
@@ -54,7 +57,7 @@ impl App {
         if y + 1 < rect.bottom() {
             put(f, x, y + 1, w, description, MUTED);
         }
-        if y + 3 < rect.bottom() {
+        if !editing && y + 3 < rect.bottom() {
             let right = if w >= 48 { "  Tab 填入" } else { "  Tab" };
             let choice = self.starter();
             let text = fit(choice, w.saturating_sub(right.width() as u16 + 3));
@@ -68,7 +71,7 @@ impl App {
                 right,
                 MINT,
             );
-            if y + 5 < rect.bottom() && self.editor.text().is_empty() {
+            if y + 5 < rect.bottom() {
                 for i in 0..3 {
                     let selected = i == self.starter_index;
                     put(
@@ -104,9 +107,24 @@ impl App {
         let count = paths
             .len()
             .max(menu.len())
-            .min(top.saturating_sub(5).min(7) as usize);
+            .min(top.saturating_sub(5).clamp(1, 7) as usize);
         let end = top.saturating_sub(if suggestions { count as u16 + 1 } else { 1 });
-        let rect = Rect::new(x + 2, 3, w - 4, end.saturating_sub(3));
+        let mut bottom = end;
+        if suggestions && end > 3 {
+            bottom -= 1;
+            let (label, selected, total) = if paths.is_empty() {
+                ("命令", self.choice % menu.len(), menu.len())
+            } else {
+                ("项目文件", self.files.selected, paths.len())
+            };
+            let position = format!("{:02} / {total:02}", selected + 1);
+            put(f, x + 2, bottom, w - 16, label, SOFT);
+            if paths.is_empty() && w >= 51 {
+                put(f, x + 10, bottom, w - 22, "输入名称或中文关键词筛选", MUTED);
+            }
+            put(f, x + w - 9, bottom, 7, &position, MINT);
+        }
+        let rect = Rect::new(x + 2, 3, w - 4, bottom.saturating_sub(3));
         self.page = usize::from(rect.height.saturating_sub(1));
         if self.rows.is_empty() && self.busy.is_none() {
             if !suggestions {
