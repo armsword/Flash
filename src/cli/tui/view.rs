@@ -134,7 +134,7 @@ impl App {
         } else if self.scroll != 0 {
             (format!("↑  距底部 {} 行   Esc 返回", self.scroll), MUTED)
         } else if self.draft.is_some() {
-            ("●  有待审阅的补丁".into(), PEACH)
+            ("●  待审阅   Ctrl+G 查看补丁   /apply 应用".into(), PEACH)
         } else {
             (String::new(), MUTED)
         };

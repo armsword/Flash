@@ -1,5 +1,6 @@
 use super::{
     editor::Editor,
+    review,
     screen::Screen,
     setup,
     worker::{Job, Message, NewTurn, Outcome, Update},
@@ -10,7 +11,7 @@ use flash::{
     profile::Profile,
     project::Project,
     review::Summary,
-    run::{Dialogue, Mode},
+    run::{Dialogue, Direction, Mode},
 };
 use std::{
     env,
@@ -37,6 +38,7 @@ pub struct App {
     pub history: Dialogue,
     pub draft: Option<String>,
     pub latest: Option<String>,
+    applied: Vec<String>,
     pub choice: usize,
     pub input_width: u16,
     pub page: usize,
@@ -51,6 +53,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/model", "配置模型和密钥"),
     ("/new", "开始新对话，历史任务保留"),
     ("/mode", "切换编程和只读模式"),
+    ("/diff", "查看补丁    Ctrl+G"),
+    ("/apply", "审阅并写入项目"),
+    ("/undo", "撤销上次应用"),
     ("/open", "打开 Git 项目"),
     ("/demo", "离线体验一次修复"),
     ("/help", "查看操作说明"),
@@ -85,6 +90,7 @@ impl App {
             history: Dialogue::default(),
             draft: None,
             latest: None,
+            applied: vec![],
             choice: 0,
             input_width: 72,
             page: 10,
@@ -99,6 +105,7 @@ impl App {
         self.history = Dialogue::default();
         self.draft = None;
         self.latest = None;
+        self.applied.clear();
         self.rows.clear();
         self.previous.clear();
         self.recall = None;
@@ -209,6 +216,7 @@ impl App {
                 }
             }
             K::Char('d') if ctrl && !busy && self.editor.text().is_empty() => return Intent::Quit,
+            K::Char('g') if ctrl && !busy => return Intent::Send("/diff".into()),
             K::BackTab if !busy => self.toggle(),
             K::PageUp => self.scroll = self.scroll.saturating_add(self.page.max(1)),
             K::PageDown => self.scroll = self.scroll.saturating_sub(self.page.max(1)),
@@ -326,6 +334,9 @@ impl App {
                 "new" | "clear" => self.reset(),
                 "mode" => self.toggle(),
                 "model" => self.configure(screen).await?,
+                "diff" => self.review(screen, None).await?,
+                "apply" => self.review(screen, Some(Direction::Apply)).await?,
+                "undo" => self.review(screen, Some(Direction::Undo)).await?,
                 "open" => {
                     let path = args.trim();
                     ensure!(!path.is_empty(), "用 /open 路径 打开 Git 项目");
@@ -391,6 +402,35 @@ impl App {
             self.previous.push(input.into());
         }
         self.execute(screen, job, input).await
+    }
+
+    async fn review(&mut self, screen: &mut Screen, requested: Option<Direction>) -> Result<()> {
+        let id = match requested {
+            Some(Direction::Undo) => self.applied.last().context("当前对话没有可撤销的补丁")?,
+            Some(Direction::Apply) => self.draft.as_ref().context("没有待应用的补丁")?,
+            None => self
+                .draft
+                .as_ref()
+                .or(self.latest.as_ref())
+                .context("没有可查看的补丁")?,
+        }
+        .clone();
+        if let Some(direction) = review::review(screen, self.repo()?, &id, requested).await? {
+            let text = match direction {
+                Direction::Apply => {
+                    self.applied.push(id);
+                    self.draft = None;
+                    "已应用补丁 · 用 /undo 撤销"
+                }
+                Direction::Undo => {
+                    self.applied.pop();
+                    "已撤销补丁 · 保留其他文件改动"
+                }
+            };
+            self.rows.push(Message::Note(text.into()));
+            self.scroll = 0;
+        }
+        Ok(())
     }
 
     fn repo(&self) -> Result<&Project> {
@@ -477,13 +517,18 @@ impl App {
                 run.id
             )));
         } else if run.mode == Mode::Demo {
-            self.rows
-                .push(Message::Note("离线演示完成 · 此补丁不会写入项目".into()));
+            self.rows.push(Message::Note(
+                "离线演示完成 · Ctrl+G 查看修复 · 此补丁不会写入项目".into(),
+            ));
         } else if run.mode == Mode::Propose && run.tree != run.base {
-            self.rows.push(Message::Note(format!(
-                "补丁 {} · 尚未应用 · 终端运行 flash diff {}",
-                run.id, run.id
-            )));
+            self.rows.push(Message::Note(
+                if run.passed == Some(true) {
+                    "检查通过 · 等待审阅"
+                } else {
+                    "尚未验证 · 工作区没有改动"
+                }
+                .into(),
+            ));
         }
     }
 }
