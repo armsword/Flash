@@ -1,4 +1,4 @@
-use super::{Entry, MAX_BYTES, MAX_FILE, MAX_FILES, Store, Tree, allowed, digest, validate};
+use super::{Entry, MAX_BYTES, MAX_FILE, MAX_FILES, Scope, Store, Tree, allowed, digest, validate};
 use anyhow::{Context, Result, bail, ensure};
 use rustix::{
     fs::{AtFlags, FileType, Mode, OFlags, mkdirat, openat, statat},
@@ -106,6 +106,11 @@ impl Store {
     /// Use working bytes, including untracked and staged files. Never check
     /// out a commit or alter the index to construct a base.
     pub fn capture(&self, root: &Path) -> Result<(Tree, usize)> {
+        self.capture_in(root, &Scope::default())
+    }
+
+    pub fn capture_in(&self, root: &Path, scope: &Scope) -> Result<(Tree, usize)> {
+        scope.validate()?;
         ensure!(
             !self.0.canonicalize()?.starts_with(root),
             "Flash state must be outside the checkout"
@@ -129,7 +134,7 @@ impl Store {
                 skipped += 1;
                 continue;
             };
-            if !allowed(name) {
+            if !allowed(name) || scope.excludes(name) {
                 skipped += 1;
                 continue;
             }

@@ -4,6 +4,7 @@ use flash::{
     model::{Chat, Config},
     project::Project,
     run::{Mode, Spec},
+    workspace::Scope,
 };
 use std::{
     env,
@@ -26,6 +27,9 @@ pub struct Task {
     /// Use a JSON Schema action per turn for servers without native tool calls
     #[arg(long, env = "FLASH_STRUCTURED")]
     structured: bool,
+    /// Omit a repository-relative file or directory before reading it (repeatable)
+    #[arg(long, value_name = "PATH")]
+    exclude: Vec<String>,
     /// Maximum model requests, including retries
     #[arg(long, default_value_t = 30)]
     max_requests: usize,
@@ -76,11 +80,14 @@ impl Task {
             base: String::new(),
             start: String::new(),
             skipped: 0,
+            scope: Scope {
+                exclude: self.exclude,
+            },
             parent: None,
         };
         spec.validate()?;
         let model = client(&spec.provider)?;
-        let (tree, skipped) = project.store.capture(&project.root)?;
+        let (tree, skipped) = project.store.capture_in(&project.root, &spec.scope)?;
         spec.base = project.store.save(&tree)?;
         spec.start = spec.base.clone();
         spec.skipped = skipped;

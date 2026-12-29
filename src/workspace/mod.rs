@@ -1,7 +1,9 @@
 //! Content-addressed snapshots, shared across independent runs in a project.
 mod checkout;
 mod publish;
+mod scope;
 pub use checkout::git_root;
+pub use scope::Scope;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};

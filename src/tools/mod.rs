@@ -5,7 +5,7 @@ pub use schema::definitions;
 
 use crate::{
     diff,
-    workspace::{Store, Tree, allowed, changed},
+    workspace::{Scope, Store, Tree, allowed, changed},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,7 @@ pub fn clip(text: &str, limit: usize) -> String {
 
 pub struct Session<'a> {
     pub store: &'a Store,
+    pub scope: &'a Scope,
     pub base: &'a Tree,
     pub tree: &'a mut Tree,
     pub seen: &'a mut BTreeSet<String>,
@@ -195,7 +196,10 @@ impl Session<'_> {
     }
 
     fn change(&mut self, path: String, data: Option<String>, mode: u32) -> Result<String> {
-        ensure!(allowed(&path), "excluded or unsafe path");
+        ensure!(
+            allowed(&path) && !self.scope.excludes(&path),
+            "excluded or unsafe path"
+        );
         let mut next = self.tree.clone();
         if let Some(data) = data {
             ensure!(
@@ -361,6 +365,7 @@ mod tests {
         let mut tree = base.clone();
         let mut seen = BTreeSet::new();
         let mut session = Session {
+            scope: &Scope::default(),
             store: &store,
             base: &base,
             tree: &mut tree,

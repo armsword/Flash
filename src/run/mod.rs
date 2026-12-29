@@ -7,6 +7,7 @@ use crate::{
     journal::{Journal, Record},
     model::{Config, Response, Usage},
     tools::{Call, Policy},
+    workspace::Scope,
 };
 use anyhow::{Context, Result, ensure};
 pub use context::{Prompt, build_prompt};
@@ -39,6 +40,8 @@ pub struct Spec {
     pub base: String,
     pub start: String,
     pub skipped: usize,
+    #[serde(default)]
+    pub scope: Scope,
     pub parent: Option<Parent>,
     pub check: Option<String>,
     pub check_secs: u64,
@@ -57,6 +60,7 @@ impl Spec {
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.scope.validate()?;
         ensure!(
             !self.goal.trim().is_empty() && self.goal.len() <= 16_384,
             "goal must be 1..16384 bytes"
@@ -409,6 +413,7 @@ pub(super) fn fixture() -> Spec {
         base: "tree-1".into(),
         start: "tree-1".into(),
         skipped: 0,
+        scope: Default::default(),
         parent: None,
         check: Some("true".into()),
         check_secs: 5,

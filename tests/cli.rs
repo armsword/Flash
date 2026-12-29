@@ -720,3 +720,64 @@ fn loopback_interrupt_check_kills_descendants_and_needs_explicit_retry() {
     thread::sleep(Duration::from_millis(1100));
     assert!(!escaped.exists(), "descendant outlived cancellation");
 }
+
+#[test]
+fn loopback_exclusions_apply_before_capture_and_survive_forks() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let root = f.root.path();
+    fs::create_dir(root.join("private")).unwrap();
+    fs::write(root.join("AGENTS.md"), "private guidance").unwrap();
+    fs::write(root.join("private-keyword"), "public").unwrap();
+    let big = fs::File::create(root.join("private/blob")).unwrap();
+    big.set_len(17 << 20).unwrap();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("ls", "list", json!({})),
+                ("r", "read", json!({"path":"AGENTS.md"})),
+            ],
+        ),
+        response("done", &[]),
+        response(
+            "",
+            &[(
+                "c",
+                "create",
+                json!({"path":"private/file","content":"bad"}),
+            )],
+        ),
+        response("done", &[]),
+    ]);
+    let run = f.json(&[
+        "run",
+        "inspect",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--exclude",
+        "private/",
+        "--exclude",
+        "AGENTS.md",
+        "--check",
+        "test ! -e private && test ! -e AGENTS.md && test -f private-keyword",
+    ]);
+    assert_eq!(run["passed"], true);
+    assert_eq!(run["skipped"], 2);
+    let child = f.json(&["fork", run["id"].as_str().unwrap(), "continue"]);
+    assert_eq!(child["passed"], true);
+    assert_eq!(child["tree"], run["base"]);
+    let sent = server.join().unwrap();
+    assert!(
+        !sent
+            .iter()
+            .any(|v| v.to_string().contains("private guidance"))
+    );
+    let history = sent[1]["messages"].to_string();
+    assert!(history.contains("private-keyword"));
+    assert!(!history.contains("private/blob"));
+    assert!(history.contains("file not found"));
+    assert!(sent[3]["messages"].to_string().contains("excluded"));
+}

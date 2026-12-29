@@ -227,6 +227,7 @@ impl Driver<'_> {
                         }
                     } else {
                         let mut session = Session {
+                            scope: &spec.scope,
                             store: self.store,
                             base: &base,
                             tree: &mut tree,
