@@ -4,7 +4,7 @@ use crossterm::event::{Event, KeyCode as K, KeyModifiers as M};
 use ratatui::{layout::Rect, text::Line};
 use std::path::Path;
 
-fn suggestion(root: &Path) -> &'static str {
+pub(crate) fn suggestion(root: &Path) -> &'static str {
     for (file, command) in [
         ("Cargo.toml", "cargo test --locked"),
         ("go.mod", "go test ./..."),

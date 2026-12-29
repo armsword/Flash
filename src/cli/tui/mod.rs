@@ -1,5 +1,5 @@
 mod app;
-mod check;
+pub(super) mod check;
 mod editor;
 mod files;
 mod history;

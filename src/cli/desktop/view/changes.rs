@@ -74,6 +74,9 @@ impl Desktop {
                         }
                     }
                 }
+                @if proposal.direction==Some(Direction::Apply) {
+                    button.secondary data-do="verify" {"检查"}
+                }
                 @if proposal.direction.is_some() {
                     button.primary data-do="review" {
                         @if undo {"撤销改动…"} @else {"应用到项目…"}

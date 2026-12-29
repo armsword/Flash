@@ -1,6 +1,7 @@
 //! Only typed operator actions cross into the controller. The view receives
 //! display fragments and text deltas, never a Profile or a server response.
 mod api;
+mod check;
 mod library;
 mod review;
 mod view;
@@ -36,6 +37,11 @@ enum Request {
     Diff,
     Review,
     Publish,
+    Check,
+    Verify,
+    ShowCommand(String),
+    Approve,
+    ClearCheck,
     Settings,
     Api,
     Connect(api::ApiForm),
@@ -52,6 +58,8 @@ enum Request {
 }
 
 enum Sheet {
+    Check(check::Check),
+    Approval(check::Check),
     Api,
     Confirm(flash::project::Preview),
     Search,
@@ -68,6 +76,7 @@ struct Desktop {
     mode: Mode,
     proposal: Option<review::Proposal>,
     show_diff: bool,
+    check: Option<String>,
     messages: Vec<Message>,
     dialogue: Dialogue,
     sheet: Option<Sheet>,
@@ -150,6 +159,7 @@ impl Desktop {
             mode: Mode::Propose,
             proposal: None,
             show_diff: false,
+            check: None,
             messages: vec![],
             dialogue: Dialogue::default(),
             sheet: None,
@@ -165,6 +175,7 @@ impl Desktop {
         self.library.clear_turn();
         self.proposal = None;
         self.show_diff = false;
+        self.check = None;
         self.dialogue = Dialogue::default();
         self.sheet = None;
         self.generation += 1;
@@ -210,6 +221,7 @@ impl Desktop {
             Request::Search => self.search()?,
             Request::Restore(id) => self.restore(&id)?,
             Request::Mode => {
+                self.check = None;
                 self.mode = if self.mode == Mode::Ask {
                     Mode::Propose
                 } else {
@@ -219,6 +231,14 @@ impl Desktop {
             Request::Diff => self.show_diff = self.proposal.is_some() && !self.show_diff,
             Request::Review => self.confirm_change()?,
             Request::Publish => self.publish()?,
+            Request::Check => self.edit_check(false)?,
+            Request::Verify => self.edit_check(true)?,
+            Request::ShowCommand(command) => self.show_command(command)?,
+            Request::Approve => return self.approve(),
+            Request::ClearCheck => {
+                self.check = None;
+                self.sheet = None;
+            }
             Request::Settings => self.sheet = Some(Sheet::Settings),
             Request::Api => self.sheet = Some(Sheet::Api),
             Request::Connect(form) => self.activate(self.connection(form, false)?)?,
@@ -265,7 +285,11 @@ impl Desktop {
                             history,
                             draft: self.proposal.as_ref().and_then(review::Proposal::draft),
                             mode: self.mode,
-                            check: None,
+                            check: if self.mode == Mode::Propose {
+                                self.check.take().map(flash::project::TurnCheck::Verify)
+                            } else {
+                                None
+                            },
                         },
                     }
                 } else {

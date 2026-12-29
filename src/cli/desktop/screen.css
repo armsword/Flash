@@ -302,3 +302,8 @@ body:has(#inspector:not(:empty)) #dock, body:has(#inspector:not(:empty)) :is(#tr
   .sheet:has(#api) h2 { margin-bottom: 10px; }
   #api .actions { margin-top: 15px; }
 }
+
+#command, pre.command { font: 13px/1.7 var(--mono); margin-bottom: 23px; }
+pre.command { white-space: pre-wrap; overflow-wrap: anywhere; }
+.check.active { background: var(--wash); color: var(--accent); position: relative; }
+.check.active:after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; position: absolute; right: 3px; top: 3px; }

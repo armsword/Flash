@@ -196,6 +196,15 @@ impl Desktop {
             self.messages
                 .push(Message::Problem(format!("已暂停 · {reason}")));
         }
+        if run.mode == Mode::Verify
+            && let Some(passed) = run.passed
+        {
+            self.messages.push(if passed {
+                Message::Note("检查通过".into())
+            } else {
+                Message::Problem("检查未通过，展开检查记录可查看输出".into())
+            });
+        }
         self.changes(&run)?;
         self.library.latest = Some(run);
         self.library.refresh(24)

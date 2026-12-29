@@ -22,6 +22,10 @@
   function focus() {
     if ($("api")) {
       $("service").focus();
+    } else if ($("command")) {
+      $("command").focus();
+    } else if ($("modal").querySelector('[data-do="approve"],[data-do="publish"]')) {
+      $("modal").querySelector('.secondary').focus();
     } else if ($("modal").firstChild) {
       $("modal").querySelector("input, .primary, .option, .secondary, button")?.focus();
     } else if (connected) {
@@ -131,6 +135,7 @@
         resize();
         return focus();
       case "copy": return copy(button);
+      case "showCommand": return post(action, $("command").value);
       case "connect":
       case "discover": {
         if (busy) return;
@@ -149,7 +154,10 @@
 
   function key(e) {
     if (e.isComposing || composing || e.keyCode === 229) return;
-    if (e.target.id === "search" && e.key === "Enter") {
+    if (e.target.id === "command" && e.key === "Enter") {
+      e.preventDefault();
+      post("showCommand", e.target.value);
+    } else if (e.target.id === "search" && e.key === "Enter") {
       e.preventDefault();
       $("modal").querySelector(".option:not([hidden])")?.click();
     } else if (e.key === "Escape") {

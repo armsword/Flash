@@ -229,3 +229,45 @@ fn api_form_keeps_secrets_local_and_cannot_retarget_a_saved_key() -> Result<()> 
     assert!(!app.frame().contains("new-secret"));
     Ok(())
 }
+
+#[tokio::test]
+async fn verifies_the_proposal_only_after_explicit_approval() -> Result<()> {
+    let home = tempdir()?;
+    let repo = repository()?;
+    let mut app = Desktop::new(home.path().into());
+    app.open(Some(repo.path()))?;
+    let id = proposal(&mut app)?;
+    app.request(Request::Verify)?;
+    assert!(
+        app.request(Request::ShowCommand("false\nexit 0".into()))
+            .is_err()
+    );
+    app.request(Request::ShowCommand(
+        "grep -q 'Hello, Flash!' main.rs".into(),
+    ))?;
+    assert!(part(&app, "modal").contains("grep -q"));
+    app.request(Request::Dismiss)?;
+    assert!(app.request(Request::Approve).is_err());
+    assert_eq!(app.project()?.ids()?, std::slice::from_ref(&id));
+    app.request(Request::Verify)?;
+    app.request(Request::ShowCommand(
+        "grep -q 'Hello, Flash!' main.rs".into(),
+    ))?;
+    let job = app.request(Request::Approve)?.unwrap();
+    let (_tx, mut rx) = mpsc::unbounded_channel();
+    assert!(!app.drive(job, &mut rx, &|_| {}).await);
+    let run = app.library.latest.as_ref().unwrap();
+    assert_ne!(run.id, id);
+    assert_eq!(run.passed, Some(true));
+    assert_eq!(
+        std::fs::read_to_string(repo.path().join("main.rs"))?,
+        "fn main() {}\n"
+    );
+    app.request(Request::Check)?;
+    app.request(Request::ShowCommand("false".into()))?;
+    assert!(app.request(Request::Approve)?.is_none());
+    assert_eq!(app.check.as_deref(), Some("false"));
+    app.request(Request::New)?;
+    assert!(app.check.is_none());
+    Ok(())
+}

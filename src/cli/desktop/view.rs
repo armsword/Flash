@@ -8,6 +8,9 @@ use serde_json::json;
 
 fn icon(name: &str) -> Markup {
     let path = match name {
+        "terminal" => {
+            "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 3 3-3 3m6 0h4"
+        }
         "key" => "M13 13a6 6 0 1 0-2-2l-8 8v3h4v-3h3v-3h2Zm3-6h.1",
         "diff" => {
             "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 10h4m-2-2v4m-2 4h6"
@@ -157,6 +160,13 @@ fn row(msg: &Message) -> Markup {
     }
 }
 
+fn command_warning(command: &str) -> Markup {
+    html! {
+        p {"命令在临时副本中以你的系统权限运行，可以访问副本之外的文件和网络。"}
+        pre.command {(command)}
+    }
+}
+
 fn age(updated: u64) -> String {
     let seconds = flash::journal::now_ms().saturating_sub(updated) / 1000;
     match seconds {
@@ -262,6 +272,11 @@ impl Desktop {
             }
             button.chip data-do="settings" { (icon("model")) span.cut {(self.model().unwrap_or("选择模型"))} (icon("down")) }
             .spacer {}
+            @if self.library.project.is_some() && self.mode==flash::run::Mode::Propose {
+                button.bare.check.active[self.check.is_some()] data-do="check" aria-label="设置检查命令" title=(self.check.as_deref().unwrap_or("给下一轮设置检查命令")) {
+                    (icon("terminal"))
+                }
+            }
             @if self.status.is_some() {
                 button.send data-do="stop" aria-label="停止" title="停止  Esc" { i {} }
             } @else {
@@ -280,6 +295,30 @@ impl Desktop {
                     @if self.status.is_none() || matches!(sheet,Sheet::Api) { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
                         Sheet::Api => {(self.api_form())}
+                        Sheet::Check(form) => {
+                            h2 #dialog-title { @if form.revision.is_some() {"检查当前补丁"} @else {"下一轮检查命令"} }
+                            p {
+                                @if form.revision.is_some() {"将在临时副本中验证这份补丁。"}
+                                @else {"允许模型在下一轮编程时运行这条命令。"}
+                            }
+                            input #command type="text" autocomplete="off" value=(form.command) spellcheck="false" placeholder="例如 cargo test --locked";
+                            .actions {
+                                @if form.revision.is_none() && self.check.is_some() {
+                                    button.secondary data-do="clearCheck" {"移除"}
+                                } @else {
+                                    button.secondary data-do="dismiss" {"取消"}
+                                }
+                                button.primary data-do="showCommand" {"下一步" (icon("arrow"))}
+                            }
+                        }
+                        Sheet::Approval(check) => {
+                            h2 #dialog-title {"允许执行这条命令？"}
+                            (command_warning(&check.command))
+                            .actions {
+                                button.secondary data-do="dismiss" {"取消"}
+                                button.primary data-do="approve" { @if check.revision.is_some() {"运行检查"} @else {"允许下一轮使用"} }
+                            }
+                        }
                         Sheet::Confirm(preview) => {(changes::confirm(self,preview))}
                         Sheet::Search => {
                             h2 #dialog-title {"搜索项目会话"}
