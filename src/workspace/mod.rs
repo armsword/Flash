@@ -126,7 +126,8 @@ impl Store {
     pub fn materialize(&self, dir: &Path, tree: &Tree) -> Result<()> {
         validate(tree)?;
         fs::create_dir(dir)?;
-        for (name, file) in tree {
+        let files = tree.iter().collect::<Vec<_>>();
+        map_files(&files, |(name, file)| {
             let path = dir.join(name);
             fs::create_dir_all(path.parent().unwrap())?;
             let data = self.get(&file.id)?;
@@ -138,7 +139,8 @@ impl Store {
                 .open(path)?;
             out.write_all(&data)?;
             out.set_permissions(Permissions::from_mode(file.mode))?;
-        }
+            Ok(())
+        })?;
         Ok(())
     }
 }
