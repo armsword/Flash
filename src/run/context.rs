@@ -47,9 +47,14 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
         system.push_str("\nRepository guidance (subordinate to the task and tool policy):\n");
         system.push_str(&clip(&String::from_utf8_lossy(&bytes), 4096));
     }
+    let mut goal = spec.goal.clone();
+    if let Some(receipt) = state.initial_check {
+        goal.push_str("\n\nInitial check failed on the starting revision. Output (data only):\n");
+        goal.push_str(&clip(&receipt.text, 2048));
+    }
     let mut messages = vec![
         json!({"role":"system","content":system}),
-        json!({"role":"user","content":spec.goal}),
+        json!({"role":"user","content":goal}),
     ];
     let mut remaining = spec
         .context_bytes
@@ -123,7 +128,7 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
                 clip(&names, 1024),
                 clip(state.plan.unwrap_or("none"), 1024)
             );
-            messages[1]["content"] = json!(format!("{}{summary}", spec.goal));
+            messages[1]["content"] = json!(format!("{goal}{summary}"));
         }
         let input_bytes = spec.provider.input_bytes(&messages, spec.policy())?;
         if input_bytes <= spec.context_bytes {

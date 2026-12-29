@@ -111,6 +111,10 @@ on a third version.
   Repeat `--allow-write PATH` to limit changes to specific paths. Use exact,
   case-sensitive paths relative to the repository root. A directory includes
   its descendants. Exclusions win. There are no globs.
+- `--check-first` runs the check on the starting revision. If it passes,
+  Flash returns `no_changes` with zero model requests. Otherwise the first
+  prompt includes the failure. Check `initial_passed` and `passed` separately.
+  A new goal via `fork` clears this option.
 - `--stop-on-pass` checks each edited batch and stops on the first pass.
   Use it with a focused acceptance test. With `--structured`, the model
   can report a blocker to pause the run. Only a passing check on an edited

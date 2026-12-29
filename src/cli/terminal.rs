@@ -180,6 +180,9 @@ pub fn finish(s: &Summary) {
         "uninspected" => {
             eprintln!("  No successful repository read. Treat this answer as unverified.")
         }
+        "no_changes" if s.initial_passed == Some(true) => {
+            eprintln!("  The initial check passed. No model request was needed.")
+        }
         "no_changes" => eprintln!("  The proposal contains no changes."),
         _ => {}
     }

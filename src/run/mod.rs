@@ -47,6 +47,8 @@ pub struct Spec {
     pub check_secs: u64,
     #[serde(default)]
     pub stop_on_pass: bool,
+    #[serde(default)]
+    pub check_first: bool,
     pub max_requests: usize,
     pub context_bytes: usize,
 }
@@ -87,6 +89,10 @@ impl Spec {
         ensure!(
             !self.stop_on_pass || (self.mode == Mode::Propose && self.check.is_some()),
             "stop-on-pass needs a coding task with a check"
+        );
+        ensure!(
+            !self.check_first || (self.mode == Mode::Propose && self.check.is_some()),
+            "check-first needs a coding task with a check"
         );
         if self.mode == Mode::Verify {
             ensure!(self.check.is_some(), "verification needs a check command");
@@ -170,6 +176,7 @@ pub struct State<'a> {
     pub budget: usize,
     pub usage: Usage,
     pub reported: usize,
+    pub initial_check: Option<&'a Output>,
     pub last_check: Option<&'a Check>,
     pub uncertain: bool,
     pub paused: Option<&'a str>,
@@ -199,6 +206,7 @@ impl<'a> State<'a> {
             budget: spec.max_requests,
             usage: Usage::default(),
             reported: 0,
+            initial_check: None,
             last_check: None,
             uncertain: false,
             paused: None,
@@ -261,6 +269,9 @@ impl<'a> State<'a> {
                         self.uncertain && output.ok == check.passed(),
                         "unexpected check receipt"
                     );
+                    if self.spec.check_first && self.requests == 0 {
+                        self.initial_check = Some(output);
+                    }
                     self.last_check = Some(check);
                     self.uncertain = false;
                 }
@@ -331,6 +342,13 @@ impl<'a> State<'a> {
     pub fn next(&self) -> Action<'a> {
         if self.uncertain {
             return Action::Pause("check outcome unknown; inspect before retrying");
+        }
+        if self.spec.check_first {
+            match self.initial_check {
+                None => return Action::Verify,
+                Some(output) if output.ok => return Action::Finish,
+                _ => {}
+            }
         }
         if self.spec.mode == Mode::Verify {
             return match self.last_check {
@@ -426,6 +444,7 @@ pub(super) fn fixture() -> Spec {
         check: Some("true".into()),
         check_secs: 5,
         stop_on_pass: false,
+        check_first: false,
         max_requests: 4,
         context_bytes: 32768,
     }

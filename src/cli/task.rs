@@ -53,16 +53,33 @@ pub fn goal(value: String) -> Result<String> {
     Ok(s)
 }
 
+#[derive(Args, Default)]
+pub struct Coding {
+    /// Limit proposal changes to this file or directory (repeatable)
+    #[arg(long, value_name = "PATH")]
+    allow_write: Vec<String>,
+    /// Run this shell command on model-edited code with your OS privileges
+    #[arg(long)]
+    check: Option<String>,
+    /// Limit each check in seconds (default 120)
+    #[arg(long)]
+    check_timeout: Option<u64>,
+    /// Check the starting revision and skip model calls if it passes
+    #[arg(long, requires = "check")]
+    check_first: bool,
+    /// Check each edited batch and stop at the first passing proposal
+    #[arg(long, requires = "check")]
+    stop_on_pass: bool,
+}
+
 impl Task {
-    pub fn prepare(
-        self,
-        project: &Project,
-        mode: Mode,
-        check: Option<String>,
-        timeout: u64,
-        stop_on_pass: bool,
-        allow_write: Vec<String>,
-    ) -> Result<(Spec, Chat)> {
+    pub fn prepare(self, project: &Project, coding: Option<Coding>) -> Result<(Spec, Chat)> {
+        let mode = if coding.is_some() {
+            Mode::Propose
+        } else {
+            Mode::Ask
+        };
+        let coding = coding.unwrap_or_default();
         let default = if env::var_os("DEEPSEEK_API_KEY").is_some()
             && env::var_os("OPENAI_API_KEY").is_none()
         {
@@ -81,9 +98,10 @@ impl Task {
             mode,
             provider,
             goal: goal(self.goal)?,
-            check,
-            check_secs: timeout,
-            stop_on_pass,
+            check: coding.check,
+            check_secs: coding.check_timeout.unwrap_or(120),
+            check_first: coding.check_first,
+            stop_on_pass: coding.stop_on_pass,
             max_requests: self.max_requests,
             context_bytes: self.context_kib.saturating_mul(1024),
             base: String::new(),
@@ -91,7 +109,7 @@ impl Task {
             skipped: 0,
             scope: Scope {
                 exclude: self.exclude,
-                allow_write,
+                allow_write: coding.allow_write,
             },
             parent: None,
         };

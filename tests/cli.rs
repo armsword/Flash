@@ -988,3 +988,57 @@ fn loopback_structured_repair_stops_for_evidence_or_a_concrete_blocker() {
             .contains("Reassess the blocker")
     );
 }
+
+#[test]
+fn loopback_check_first_skips_green_work_and_shows_a_failure_before_the_first_edit() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[("add", "create", json!({"path":"fix","content":"ready"}))],
+        ),
+        response("new goal", &[]),
+    ]);
+    let run = |check: &str| {
+        f.json(&[
+            "run",
+            "repair",
+            "--model",
+            "test",
+            "--base-url",
+            &url,
+            "--check",
+            check,
+            "--check-first",
+            "--stop-on-pass",
+        ])
+    };
+    let green = run("true");
+    assert_eq!(green["status"], "no_changes");
+    assert_eq!(green["requests"], 0);
+    assert_eq!(green["initial_passed"], true);
+    let red = run("test -f fix || { echo 'missing fixture'; exit 7; }");
+    assert_eq!(red["initial_passed"], false);
+    assert_eq!(red["status"], "verified");
+    assert_eq!(red["passed"], true);
+    assert_eq!(red["requests"], 1);
+    let id = red["id"].as_str().unwrap();
+    let review = f.json(&["show", id]);
+    let checks: Vec<_> = review["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "check")
+        .collect();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["tree"], red["base"]);
+    assert_eq!(checks[1]["tree"], red["tree"]);
+    let fork = f.json(&["fork", id, "review this result"]);
+    assert_eq!(fork["requests"], 1);
+    assert!(fork["initial_passed"].is_null());
+    let sent = server.join().unwrap();
+    let first = sent[0]["messages"].to_string();
+    assert!(first.contains("Check exit 7") && first.contains("missing fixture"));
+    assert!(!f.root.path().join("fix").exists());
+}

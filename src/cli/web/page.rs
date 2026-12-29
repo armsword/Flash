@@ -186,6 +186,9 @@ pub(super) fn view(
                                 dt{"Output tokens"} dd{(s.usage.completion_tokens)}
                                 dt{"Cache hits"} dd{(s.usage.cached_tokens)}
                             }
+                            @if let Some(passed)=s.initial_passed{
+                                dt{"Initial check"} dd{(if passed { "Passed" } else { "Failed" })}
+                            }
                             dt{"Snapshot"} dd.mono{(&s.tree[..8])}
                             @if !s.allow_write.is_empty(){dt{"May edit"} dd.mono{(s.allow_write.join(", "))}}
                             @if s.skipped>0{dt{"Skipped paths"} dd{(s.skipped)}}

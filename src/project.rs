@@ -149,6 +149,7 @@ impl Project {
             spec.mode = Mode::Propose;
         }
         spec.goal = goal;
+        spec.check_first = false;
         spec.parent = Some(Parent {
             id: id.into(),
             seq: items.len(),
@@ -177,6 +178,7 @@ impl Project {
         let mut spec = state.spec.clone();
         spec.mode = Mode::Verify;
         spec.stop_on_pass = false;
+        spec.check_first = false;
         spec.start = state.tree.into();
         spec.check = command.or(spec.check);
         spec.parent = Some(Parent {

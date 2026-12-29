@@ -48,6 +48,7 @@ pub fn spec(store: &Store) -> Result<Spec> {
         check: Some(CHECK.into()),
         check_secs: 30,
         stop_on_pass: false,
+        check_first: false,
         max_requests: 6,
         context_bytes: 65536,
     })

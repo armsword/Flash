@@ -37,18 +37,8 @@ enum Command {
     Run {
         #[command(flatten)]
         task: task::Task,
-        /// Limit proposal changes to this file or directory (repeatable)
-        #[arg(long, value_name = "PATH")]
-        allow_write: Vec<String>,
-        /// Run this shell command on model-edited code with your OS privileges
-        #[arg(long)]
-        check: Option<String>,
-        /// Limit each check in seconds
-        #[arg(long, default_value_t = 120)]
-        check_timeout: u64,
-        /// Check each edited batch and stop at the first passing proposal
-        #[arg(long, requires = "check")]
-        stop_on_pass: bool,
+        #[command(flatten)]
+        coding: task::Coding,
     },
     /// Inspect the repository with read-only tools
     Ask(task::Task),
@@ -167,26 +157,13 @@ pub async fn run() -> Result<u8> {
     let cli = Cli::parse();
     let project = Project::open(&cli.directory, &home()?)?;
     match cli.command {
-        Command::Run {
-            task,
-            allow_write,
-            check,
-            check_timeout,
-            stop_on_pass,
-        } => {
-            let (spec, model) = task.prepare(
-                &project,
-                Mode::Propose,
-                check,
-                check_timeout,
-                stop_on_pass,
-                allow_write,
-            )?;
+        Command::Run { task, coding } => {
+            let (spec, model) = task.prepare(&project, Some(coding))?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.output).await;
         }
         Command::Ask(task) => {
-            let (spec, model) = task.prepare(&project, Mode::Ask, None, 120, false, Vec::new())?;
+            let (spec, model) = task.prepare(&project, None)?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.output).await;
         }
