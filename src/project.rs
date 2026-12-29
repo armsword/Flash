@@ -136,6 +136,10 @@ impl Project {
         Log::open(&self.path(id)?, false)
     }
 
+    pub fn reader(&self, id: &str) -> Result<crate::journal::Reader<Event>> {
+        crate::journal::Reader::open(&self.path(id)?)
+    }
+
     pub fn read(&self, id: &str, at: Option<usize>) -> Result<Vec<Item>> {
         let mut items = Log::read(&self.path(id)?)?;
         if let Some(seq) = at {

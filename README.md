@@ -86,6 +86,7 @@ Pick only the operations you need.
 
 | Operation | Command |
 | --- | --- |
+| Follow a task in a second terminal after event N | `flash watch ID --after N` |
 | See a patch as it stood at step N | `flash diff ID --at N` |
 | Isolate the edits after step N through step M | `flash diff ID --from N --at M` |
 | Test that exact revision without a model | `flash verify ID --at N --check 'cargo test --locked'` |
@@ -186,6 +187,12 @@ Numbered records are durable. Text deltas can be interrupted. A completed
 run returns 0, a paused run or usage error 2, another command error 1,
 and a cancelled task 130. Check `status` and `passed` before accepting a
 change. A completed run can be `unverified`, `no_changes` or `uninspected`.
+
+To reconnect a consumer, use `flash watch ID --after N --json --events`.
+Set `N` to the last numbered event received. Flash replays later complete
+records and follows the current writer until it exits. Transient text
+deltas are not replayed. Ctrl+C in the watching terminal stops only the
+observer.
 
 Tests use loopback fixtures and need no model credentials. See the
 [measurements](docs/measurements.md) for reproducible benchmarks and limits.

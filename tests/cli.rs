@@ -828,6 +828,100 @@ fn loopback_events_keep_private_fields_out_of_both_streams() {
         (2..=summary["seq"].as_u64().unwrap()).collect::<Vec<_>>()
     );
     assert_eq!(events.last().unwrap()["type"], "end");
+    let replay = fixture.run(&["watch", "--events", "--json", "--after", "3"]);
+    assert_eq!(out.stdout, replay.stdout);
+    let stream = String::from_utf8(replay.stderr).unwrap();
+    assert!(!stream.contains("private-test-metadata"));
+    let lines: Vec<Value> = stream
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(lines[0]["through"], 3);
+    let durable = events
+        .into_iter()
+        .filter(|e| e["seq"].as_u64().is_some_and(|n| n > 3) || e["type"] == "end")
+        .collect::<Vec<_>>();
+    assert_eq!(lines[1..], durable);
+    let replay = fixture.run(&["watch", "--after", "3"]);
+    assert!(String::from_utf8_lossy(&replay.stderr).contains("list"));
+}
+
+#[test]
+fn watching_an_active_check_can_detach_and_reconnect_without_stopping_it() {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::{
+        io::{BufRead, BufReader, Read},
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    let f = Fixture::new();
+    let marker = f.home.path().join("running");
+    let release = f.home.path().join("finish");
+    let check = format!(
+        "touch '{}'; until test -f '{}'; do sleep 0.05; done; echo passed",
+        marker.display(),
+        release.display()
+    );
+    let task = f
+        .flash()
+        .args([
+            "run",
+            "test",
+            "--check-first",
+            "--check",
+            &check,
+            "--check-timeout",
+            "15",
+            "--model",
+            "unused",
+            "--base-url",
+            "http://127.0.0.1:0",
+            "--json",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !marker.exists() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let attach = || {
+        let mut child = f
+            .flash()
+            .args(["watch", "--events", "--json", "--after", "2"])
+            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut events = BufReader::new(child.stderr.take().unwrap());
+        let mut header = String::new();
+        events.read_line(&mut header).unwrap();
+        let header: Value = serde_json::from_str(&header).unwrap();
+        assert_eq!(header["through"], 2);
+        (child, events)
+    };
+    let (mut first, _events) = attach();
+    kill_process(Pid::from_raw(first.id() as i32).unwrap(), Signal::INT).unwrap();
+    assert_eq!(first.wait().unwrap().code(), Some(130));
+    let (second, mut events) = attach();
+    fs::write(release, b"go").unwrap();
+    let mut lines = String::new();
+    events.read_to_string(&mut lines).unwrap();
+    let out = second.wait_with_output().unwrap();
+    let result = task.wait_with_output().unwrap();
+    assert!(out.status.success() && result.status.success());
+    assert_eq!(out.stdout, result.stdout);
+    let records = lines
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0]["seq"], 3);
+    assert_eq!(records[0]["ok"], true);
+    assert_eq!(records[1]["seq"], 4);
+    assert_eq!(records[2]["type"], "end");
+    assert_eq!(f.json(&["runs"])[0]["requests"], 0);
 }
 
 #[test]

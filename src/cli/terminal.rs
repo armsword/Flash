@@ -104,11 +104,17 @@ fn event(item: &Item) -> serde_json::Value {
         }
         Event::CheckStarted { tree } => json!({"type":"check_started","tree":tree}),
         Event::Paused { reason } => json!({"type":"paused","reason":reason}),
-        Event::Resumed { .. } => json!({"type":"resumed"}),
+        Event::Resumed {
+            extra_requests,
+            retry_check,
+            note,
+        } => json!({
+            "type":"resumed","extra_requests":extra_requests,"retry_check":retry_check,"has_note":note.is_some()
+        }),
         Event::Done => json!({"type":"done"}),
-        Event::Started { .. } | Event::Publishing { .. } | Event::Published { .. } => {
-            json!({"type":"state"})
-        }
+        Event::Publishing { direction } => json!({"type":"publishing","direction":direction}),
+        Event::Published { direction } => json!({"type":"published","direction":direction}),
+        Event::Started { .. } => json!({"type":"state"}),
     };
     data["seq"] = json!(item.seq);
     data["at_ms"] = json!(item.at_ms);

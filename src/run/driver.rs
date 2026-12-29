@@ -12,6 +12,24 @@ use std::{
 };
 
 pub trait Observer {
+    /// Deliver the last record of a verified prefix. Live execution and
+    /// replay share the association between a call and its durable result.
+    fn observe(&mut self, history: &[Item]) {
+        let Some(item) = history.last() else { return };
+        let call = match &item.event {
+            Event::Result { output } => history
+                .iter()
+                .rev()
+                .find_map(|r| match &r.event {
+                    Event::Assistant { reply, .. } => Some(&reply.calls),
+                    _ => None,
+                })
+                .and_then(|calls| calls.iter().find(|c| Some(&c.id) == output.id.as_ref())),
+            _ => None,
+        };
+        self.committed(item, call);
+    }
+
     fn committed(&mut self, _: &Item, _: Option<&crate::tools::Call>) {}
     fn delta(&mut self, _: &str) {}
 }
@@ -90,20 +108,7 @@ fn stalled(records: &[Item], tree: &str) -> bool {
 impl Driver<'_> {
     pub fn commit(&mut self, event: Event) -> Result<()> {
         self.log.append(event)?;
-        let history = self.log.records();
-        let item = history.last().unwrap();
-        let call = match &item.event {
-            Event::Result { output } => history
-                .iter()
-                .rev()
-                .find_map(|r| match &r.event {
-                    Event::Assistant { reply, .. } => Some(&reply.calls),
-                    _ => None,
-                })
-                .and_then(|calls| calls.iter().find(|c| Some(&c.id) == output.id.as_ref())),
-            _ => None,
-        };
-        self.observer.committed(item, call);
+        self.observer.observe(self.log.records());
         Ok(())
     }
 

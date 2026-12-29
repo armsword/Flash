@@ -72,6 +72,7 @@ flash ask --structured --base-url http://127.0.0.1:8080/v1 \
 
 | 目的 | 命令 |
 | --- | --- |
+| 在另一个终端跟随任务，跳过前 N 条事件 | `flash watch ID --after N` |
 | 查看调用记录和检查输出 | `flash show ID` |
 | 导出补丁 | `flash diff ID > proposal.patch` |
 | 查看第 N 步后的补丁 | `flash diff ID --at N` |
@@ -124,6 +125,8 @@ cargo test --locked
 ```
 
 `--json` 把最终结果写到标准输出。`--events` 将 JSON Lines 事件写到标准错误。带序号的事件已落盘。文本增量可能中断。任务完成返回 0，暂停或命令用法错误返回 2，其他命令错误返回 1，用户中断返回 130。
+
+如果观察程序断开，可用 `flash watch ID --after N --json --events` 重接。把 `N` 换成上一次收到的最后一个事件编号。Flash 按顺序回放后续完整记录，然后跟随当前写入进程。临时文本增量不会回放。写入进程退出后，观察程序也会退出。对观察程序按 Ctrl+C 只停止观察。
 
 自动化脚本应同时检查 `status` 和 `passed`。`verified` 表示当前方案已通过指定检查。`no_changes` 表示没有文件改动。`uninspected` 表示回答缺少成功的仓库读取记录。任务完成本身不能证明修复有效。
 

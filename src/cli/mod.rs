@@ -9,7 +9,7 @@ use flash::{
     model::Model,
     project::Project,
     review::Summary,
-    run::{Direction, Driver, Log, Mode, State},
+    run::{Direction, Driver, Log, Mode, Observer, State},
 };
 use std::{env, path::PathBuf};
 pub use terminal::clean;
@@ -84,6 +84,14 @@ enum Command {
     },
     /// List runs for this checkout, most recently updated first
     Runs,
+    /// Replay progress and follow the active writer until it exits
+    Watch {
+        /// Run ID or unique prefix (defaults to most recently updated)
+        id: Option<String>,
+        /// Emit records after this event number
+        #[arg(long, default_value_t = 1)]
+        after: usize,
+    },
     /// Inspect a run and its tool output
     Show(Select),
     /// Print a Git patch without changing the checkout
@@ -165,6 +173,46 @@ async fn execute(
     Ok(if interrupted {
         130
     } else if State::from(log.records())?.done {
+        0
+    } else {
+        2
+    })
+}
+
+async fn watch(
+    project: &Project,
+    id: &str,
+    after: usize,
+    mut output: terminal::Progress,
+) -> Result<u8> {
+    let mut reader = project.reader(id)?;
+    let mut through = after.max(1);
+    let mut active = reader.refresh()?;
+    anyhow::ensure!(through <= reader.records().len(), "no event {through}");
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    output.start(&Summary::new(id, &reader.records()[..through])?);
+    loop {
+        let records = reader.records();
+        while through < records.len() {
+            through += 1;
+            output.observe(&records[..through]);
+        }
+        if !active {
+            break;
+        }
+        tokio::select! {
+            _ = interrupt.recv() => return Ok(130),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+        }
+        active = reader.refresh()?;
+    }
+    let summary = Summary::new(id, reader.records())?;
+    output.end(&summary);
+    if output.json {
+        print_json(&summary)?;
+    }
+    let state = State::from(reader.records())?;
+    Ok(if state.done && state.publishing.is_none() {
         0
     } else {
         2
@@ -264,6 +312,10 @@ pub async fn run() -> Result<u8> {
             return execute(&project, next, log, model, cli.output).await;
         }
         Command::Web { port } => web::start(project, port, cli.output.json).await?,
+        Command::Watch { id, after } => {
+            let id = project.resolve(id.as_deref())?;
+            return watch(&project, &id, after, cli.output).await;
+        }
         Command::Runs => {
             let mut runs = vec![];
             for id in project.ids()? {
