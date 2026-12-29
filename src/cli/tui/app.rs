@@ -700,6 +700,7 @@ impl App {
         };
         self.drain(&mut rx);
         self.busy = None;
+        self.hint.clear();
         match result? {
             Outcome::Text(answer) => {
                 self.history.remember(input, &answer);
@@ -759,15 +760,23 @@ impl App {
             self.rows.push(Message::Note(
                 "离线演示完成 · Ctrl+G 查看修复 · 此补丁不会写入项目".into(),
             ));
-        } else if run.mode == Mode::Propose && run.tree != run.base {
-            self.rows.push(Message::Note(
-                if run.passed == Some(true) {
-                    "检查通过 · 等待审阅"
-                } else {
-                    "尚未验证 · 工作区没有改动"
-                }
-                .into(),
-            ));
+        } else if run.mode == Mode::Propose {
+            let effect = if run.tree == run.start {
+                "本轮没有文件改动"
+            } else if run.tree == run.base {
+                "补丁已还原"
+            } else {
+                "已生成补丁"
+            };
+            let check = match run.passed {
+                Some(true) => "检查通过",
+                Some(false) => "检查失败",
+                None if run.tree != run.base => "尚未验证",
+                None => "未执行检查",
+            };
+            self.rows.push(Message::Note(format!("{effect} · {check}")));
+        } else if run.status == "uninspected" {
+            self.rows.push(Message::Note("本轮未读取项目文件".into()));
         }
     }
 }

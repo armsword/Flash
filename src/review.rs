@@ -36,6 +36,7 @@ pub struct Summary {
     pub passed: Option<bool>,
     pub paused: Option<String>,
     pub base: String,
+    pub start: String,
     pub tree: String,
     pub answer: Option<String>,
     pub plan: Option<String>,
@@ -76,6 +77,7 @@ impl Summary {
             passed: state.last_check.map(|c| c.passed()),
             paused: state.paused.map(str::to_owned),
             base: spec.base.clone(),
+            start: spec.start.clone(),
             tree: state.tree.into(),
             answer: state
                 .reply

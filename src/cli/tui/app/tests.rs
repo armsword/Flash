@@ -104,6 +104,9 @@ fn history_restores_visible_pairs_but_does_not_arm_prior_checks() -> Result<()> 
         [("earlier", "original answer"), ("new", "latest answer")]
     );
     assert!(app.check.is_none());
+    assert!(
+        matches!(app.rows.last(),Some(Message::Note(s)) if s.contains("本轮没有文件改动") && s.contains("未执行检查"))
+    );
     assert_eq!(app.repo()?.read(&id, None)?.len(), 3);
     Ok(())
 }
