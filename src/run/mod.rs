@@ -407,6 +407,7 @@ pub(super) fn fixture() -> Spec {
         mode: Mode::Propose,
         provider: Config {
             structured: false,
+            max_output_tokens: None,
             model: "unit".into(),
             base_url: "http://127.0.0.1".into(),
         },

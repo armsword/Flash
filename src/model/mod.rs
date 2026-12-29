@@ -13,6 +13,8 @@ use std::{fmt, time::Duration};
 pub struct Config {
     #[serde(default)]
     pub structured: bool,
+    #[serde(default)]
+    pub max_output_tokens: Option<std::num::NonZeroU32>,
     pub base_url: String,
     pub model: String,
 }
@@ -93,6 +95,16 @@ impl Config {
         }
     }
 
+    fn set_output_limit(&self, endpoint: &Url, body: &mut Value) {
+        if let Some(limit) = self.max_output_tokens {
+            let key = match endpoint.host_str() {
+                Some("api.openai.com") => "max_completion_tokens",
+                _ => "max_tokens",
+            };
+            body[key] = json!(limit);
+        }
+    }
+
     pub fn endpoint(&self) -> Result<Url> {
         ensure!(!self.model.trim().is_empty(), "model is required");
         let mut url = Url::parse(&self.base_url).context("invalid model base URL")?;
@@ -150,12 +162,13 @@ impl Model for Chat {
         policy: Policy,
         delta: &mut dyn FnMut(&str),
     ) -> Result<Response> {
-        let body = if self.config.structured {
+        let mut body = if self.config.structured {
             structured::request(&self.config.model, messages, policy)?
         } else {
             json!({"model":self.config.model,"stream":true,
             "stream_options":{"include_usage":true},"messages":messages,"tools":definitions(policy)})
         };
+        self.config.set_output_limit(&self.url, &mut body);
         let mut request = self.client.post(self.url.clone()).json(&body);
         if let Some(token) = &self.key {
             request = request.bearer_auth(token);

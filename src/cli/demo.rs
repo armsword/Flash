@@ -35,6 +35,7 @@ pub fn spec(store: &Store) -> Result<Spec> {
             .into(),
         provider: Config {
             structured: false,
+            max_output_tokens: None,
             model: "offline demo".into(),
             base_url: String::new(),
         },

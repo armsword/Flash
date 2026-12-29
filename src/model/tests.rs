@@ -8,6 +8,7 @@ use std::{
 fn config(base: &str) -> Config {
     Config {
         structured: false,
+        max_output_tokens: None,
         base_url: base.into(),
         model: "fixture".into(),
     }
@@ -161,5 +162,23 @@ async fn real_http_boundary_and_status_classification() -> Result<()> {
     );
     assert_eq!(model.complete(&[], policy, &mut |_| {}).await?.text, "done");
     server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+fn output_limit_is_explicit_and_uses_the_provider_field() -> Result<()> {
+    for (url, key) in [
+        ("http://127.0.0.1:1234/v1", "max_tokens"),
+        ("https://api.deepseek.com", "max_tokens"),
+        ("https://api.openai.com/v1", "max_completion_tokens"),
+    ] {
+        let mut config = config(url);
+        let mut body = json!({});
+        config.set_output_limit(&config.endpoint()?, &mut body);
+        assert_eq!(body, json!({}));
+        config.max_output_tokens = std::num::NonZeroU32::new(512);
+        config.set_output_limit(&config.endpoint()?, &mut body);
+        assert_eq!(body, json!({(key):512}));
+    }
     Ok(())
 }

@@ -30,6 +30,8 @@ impl Fixture {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_flash"));
         cmd.current_dir(self.root.path())
             .env("FLASH_HOME", self.home.path())
+            .env_remove("FLASH_STRUCTURED")
+            .env_remove("FLASH_MAX_OUTPUT_TOKENS")
             .env_remove("FLASH_API_KEY")
             .env_remove("OPENAI_API_KEY")
             .env_remove("DEEPSEEK_API_KEY");
@@ -436,6 +438,8 @@ fn loopback_structured_mode_honors_the_same_edit_and_check_contract() {
         "--base-url",
         &url,
         "--structured",
+        "--max-output-tokens",
+        "256",
         "--check",
         "test \"$(cat note)\" = after",
     ]);
@@ -448,6 +452,7 @@ fn loopback_structured_mode_honors_the_same_edit_and_check_contract() {
             .iter()
             .all(|r| r["tools"].is_null() && r["response_format"]["type"] == "json_schema")
     );
+    assert!(requests.iter().all(|body| body["max_tokens"] == 256));
     assert!(requests[1]["messages"].to_string().contains("before"));
     let review = f.json(&["show"]);
     let steps = review["steps"].as_array().unwrap();

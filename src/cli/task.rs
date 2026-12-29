@@ -33,6 +33,9 @@ pub struct Task {
     /// Maximum model requests, including retries
     #[arg(long, default_value_t = 30)]
     max_requests: usize,
+    /// Ask the provider to cap generated tokens per response
+    #[arg(long, env = "FLASH_MAX_OUTPUT_TOKENS")]
+    max_output_tokens: Option<std::num::NonZeroU32>,
     /// Maximum serialized message history in KiB
     #[arg(long, default_value_t = 96)]
     context_kib: usize,
@@ -66,6 +69,7 @@ impl Task {
         };
         let provider = Config {
             structured: self.structured,
+            max_output_tokens: self.max_output_tokens,
             base_url: self.base_url.unwrap_or_else(|| default.into()),
             model: self.model,
         };
