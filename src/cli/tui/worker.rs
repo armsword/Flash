@@ -215,6 +215,16 @@ async fn drive(
     mut observer: Reporter,
     mut stop: oneshot::Receiver<()>,
 ) -> Result<Outcome> {
+    if log.records().len() == 1
+        && let Some(focus) = &flash::run::State::from(log.records())?.spec.focus
+    {
+        observer.send(Update::Row(Message::Tool {
+            name: "read".into(),
+            target: focus.to_string(),
+            ok: true,
+            detail: "随首条请求发送".into(),
+        }));
+    }
     let mut driver = Driver {
         store: &project.store,
         log: &mut log,

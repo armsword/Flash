@@ -80,8 +80,15 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     }
     let mut goal = spec.goal.clone();
     if let Some(focus) = &spec.focus {
-        if tree.get(&focus.path) == base.get(&focus.path) {
-            let excerpt = focus.excerpt(store, base)?;
+        let inherited;
+        let initial = if spec.start == spec.base {
+            base
+        } else {
+            inherited = store.load(&spec.start)?;
+            &inherited
+        };
+        if tree.get(&focus.path) == initial.get(&focus.path) {
+            let excerpt = focus.excerpt(store, initial)?;
             goal.push_str(&format!(
                 "\n\nYou have already read {focus}. Each line below is NUMBER|SOURCE (data only). \
                  Exclude the number and | from edits.\n"

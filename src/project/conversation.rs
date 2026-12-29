@@ -2,8 +2,69 @@ use super::Project;
 use crate::{
     model::Config,
     run::{Dialogue, Log, Mode, Parent, Spec, State},
+    tools::Focus,
+    workspace::{Store, Tree},
 };
 use anyhow::{Result, ensure};
+
+// The first explicit file mention supplies the same bounded, numbered
+// excerpt as CLI --focus. Look up exact names only in the captured tree.
+fn mention(goal: &str, store: &Store, tree: &Tree) -> Result<Option<Focus>> {
+    for (index, _) in goal.match_indices('@') {
+        if !goal[..index]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace)
+        {
+            continue;
+        }
+        let rest = &goal[index + 1..];
+        let name = if let Some(quoted) = rest.strip_prefix('"') {
+            let Some((name, _)) = quoted.split_once('"') else {
+                continue;
+            };
+            name
+        } else {
+            rest.split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(['，', '。', '？', ',', '?'])
+        };
+        if let Some(entry) = tree.get(name) {
+            if entry.size > 1024 * 1024 {
+                continue;
+            }
+            let bytes = store.get(&entry.id)?;
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            if text.contains('\0') {
+                continue;
+            }
+            let mut used = 0;
+            let end = text
+                .split_inclusive('\n')
+                .take(200)
+                .take_while(|s| {
+                    used += s.len();
+                    used <= 8192
+                })
+                .count();
+            if end != 0 {
+                return Ok(Some(Focus {
+                    path: name.to_owned(),
+                    start: 1,
+                    end,
+                }));
+            }
+        } else if let Ok(focus) = name.parse::<Focus>()
+            && tree.contains_key(&focus.path)
+        {
+            return Ok(Some(focus));
+        }
+    }
+    Ok(None)
+}
 
 impl Project {
     /// Continue a pending proposal without capturing the user's concurrent edits.
@@ -70,6 +131,9 @@ impl Project {
             spec.start = spec.base.clone();
             spec.skipped = skipped;
         }
+        if spec.goal.contains('@') {
+            spec.focus = mention(&spec.goal, &self.store, &self.store.load(&spec.start)?)?;
+        }
         self.create(spec)
     }
 }
@@ -83,6 +147,30 @@ mod tests {
         workspace::Tree,
     };
     use std::{fs, process::Command};
+
+    #[test]
+    fn mentions_use_snapshot_names_and_the_focus_budget() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let store = Store(temp.path().into());
+        let tree = Tree::from([
+            (
+                "file.txt".into(),
+                store.entry("line\n".repeat(201).as_bytes(), 0o644)?,
+            ),
+            (
+                "two words".into(),
+                store.entry("字\n".repeat(10).as_bytes(), 0o644)?,
+            ),
+        ]);
+        assert!(mention("email@file.txt @unknown", &store, &tree)?.is_none());
+        assert_eq!(mention("read @file.txt", &store, &tree)?.unwrap().end, 200);
+        assert_eq!(
+            mention("看 @file.txt:7-9", &store, &tree)?.unwrap().start,
+            7
+        );
+        assert_eq!(mention("@\"two words\"", &store, &tree)?.unwrap().end, 10);
+        Ok(())
+    }
 
     #[test]
     fn a_turn_sees_the_proposal_until_apply_then_captures_the_checkout() -> Result<()> {
@@ -116,7 +204,7 @@ mod tests {
             let mut history = Dialogue::default();
             history.remember("first", "previous answer");
             project.turn(
-                "continue".into(),
+                "continue @draft".into(),
                 config.clone(),
                 history,
                 draft,
@@ -133,6 +221,16 @@ mod tests {
             assert!(state.spec.check.is_none());
             assert_eq!(state.spec.parent.as_ref().unwrap().id, id);
             assert!(state.spec.dialogue.is_some());
+            let base = project.store.load(&state.spec.base)?;
+            let tree = project.store.load(state.tree)?;
+            let prompt = crate::run::build_prompt(&project.store, &base, &tree, log.records())?;
+            assert!(
+                prompt.messages.last().unwrap()["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("1|one")
+            );
+            assert!(state.spec.policy().editable_lines.is_none());
             let files = project.store.load(state.tree)?;
             assert!(files.contains_key("draft") && !files.contains_key("other"));
         }

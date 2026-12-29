@@ -70,7 +70,11 @@ impl Spec {
             editable_lines: self
                 .focus
                 .as_ref()
-                .filter(|f| self.mode == Mode::Propose && self.scope.writable(&f.path))
+                .filter(|f| {
+                    self.mode == Mode::Propose
+                        && self.base == self.start
+                        && self.scope.writable(&f.path)
+                })
                 .map(|f| (f.start, f.end)),
             read_only: self.mode == Mode::Ask,
             stop_on_pass: self.stop_on_pass,
@@ -94,8 +98,8 @@ impl Spec {
             focus.validate()?;
             ensure!(
                 matches!(self.mode, Mode::Ask | Mode::Propose)
-                    && self.parent.is_none()
-                    && self.start == self.base,
+                    && (self.dialogue.is_some()
+                        || (self.parent.is_none() && self.start == self.base)),
                 "only a new task can select source"
             );
             ensure!(!self.scope.excludes(&focus.path), "focus path is excluded");

@@ -124,11 +124,13 @@ impl Project {
     pub fn create(&self, spec: Spec) -> Result<(String, Log)> {
         spec.validate()?;
         let base = self.store.load(&spec.base)?;
+        let start = if spec.base == spec.start {
+            base
+        } else {
+            self.store.load(&spec.start)?
+        };
         if let Some(focus) = &spec.focus {
-            focus.excerpt(&self.store, &base)?;
-        }
-        if spec.base != spec.start {
-            self.store.load(&spec.start)?;
+            focus.excerpt(&self.store, &start)?;
         }
         let id = random_id()?;
         let mut log = Log::open(&self.path(&id)?, true)?;
