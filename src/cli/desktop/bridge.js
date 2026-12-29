@@ -24,7 +24,7 @@
       $("service").focus();
     } else if ($("command")) {
       $("command").focus();
-    } else if ($("modal").querySelector('[data-do="approve"],[data-do="publish"]')) {
+    } else if ($("modal").querySelector('[data-do="approve"],[data-do="publish"],[data-do="restart"]')) {
       $("modal").querySelector('.secondary').focus();
     } else if ($("modal").firstChild) {
       $("modal").querySelector("input, .primary, .option, .secondary, button")?.focus();

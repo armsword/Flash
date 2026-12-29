@@ -27,11 +27,17 @@ impl Desktop {
         let (revision, previous) = if verify {
             let draft = self.proposal.as_ref().context("没有待检查的改动")?;
             ensure!(
-                draft.direction == Some(Direction::Apply),
+                draft.direction != Some(Direction::Undo),
                 "请选择已完成且未应用的补丁"
             );
             let summary = project.summary(&draft.id)?;
-            ensure!(summary.status != "publishing", "请先完成上次写入");
+            ensure!(
+                summary.status != "publishing"
+                    && (draft.direction.is_some()
+                        || (summary.mode == flash::run::Mode::Verify
+                            && summary.passed == Some(false))),
+                "请先完成上次写入"
+            );
             (Some((draft.id.clone(), draft.seq)), summary.check)
         } else {
             (None, self.check.clone())

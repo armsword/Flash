@@ -271,3 +271,37 @@ async fn verifies_the_proposal_only_after_explicit_approval() -> Result<()> {
     assert!(app.check.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn interrupted_verification_requires_fresh_approval_for_the_same_revision() -> Result<()> {
+    use flash::run::{Event, State};
+    let repo = repository()?;
+    let home = tempdir()?;
+    let mut app = Desktop::new(home.path().into());
+    app.open(Some(repo.path()))?;
+    let draft = proposal(&mut app)?;
+    let (id, mut log) =
+        app.project()?
+            .verify_turn(&draft, "grep -q Hello main.rs".into(), app.dialogue.clone())?;
+    let tree = State::from(log.records())?.tree.to_owned();
+    log.append(Event::CheckStarted { tree })?;
+    drop(log);
+    app.restore(&id)?;
+    assert!(app.request(Request::Resume)?.is_none());
+    assert!(part(&app, "modal").contains("上次检查结果未知"));
+    assert!(part(&app, "modal").contains("grep -q Hello main.rs"));
+    let mut log = app.project()?.writer(&id)?;
+    log.append(Event::Paused {
+        reason: "updated elsewhere".into(),
+    })?;
+    drop(log);
+    assert!(app.request(Request::Restart).is_err());
+    app.restore(&id)?;
+    assert!(app.request(Request::Resume)?.is_none());
+    let job = app.request(Request::Restart)?.unwrap();
+    let (_tx, mut rx) = mpsc::unbounded_channel();
+    app.drive(job, &mut rx, &|_| {}).await;
+    assert_eq!(app.library.latest.as_ref().unwrap().passed, Some(true));
+    assert!(app.request(Request::Restart).is_err());
+    Ok(())
+}

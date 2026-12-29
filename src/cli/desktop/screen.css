@@ -307,3 +307,10 @@ body:has(#inspector:not(:empty)) #dock, body:has(#inspector:not(:empty)) :is(#tr
 pre.command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .check.active { background: var(--wash); color: var(--accent); position: relative; }
 .check.active:after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; position: absolute; right: 3px; top: 3px; }
+
+#receipt { width: min(calc(100% - 72px), var(--width)); margin: 0 auto; }
+body:has(#inspector:not(:empty)) #receipt { width: calc(100% - 40px); }
+.receipt { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--soft); padding: 6px 0 13px; }
+.receipt span { overflow-wrap: anywhere; }
+.receipt .secondary { gap: 5px; height: 33px; padding: 0 11px; font-size: 13px; color: var(--accent); }
+.receipt .icon { width: 15px; }

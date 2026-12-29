@@ -11,6 +11,7 @@ fn icon(name: &str) -> Markup {
         "terminal" => {
             "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 3 3-3 3m6 0h4"
         }
+        "play" => "M7 4l13 8-13 8V4Z",
         "key" => "M13 13a6 6 0 1 0-2-2l-8 8v3h4v-3h3v-3h2Zm3-6h.1",
         "diff" => {
             "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6ZM14 3v6h6M8 10h4m-2-2v4m-2 4h6"
@@ -98,6 +99,7 @@ pub(super) fn page() -> String {
                         }
                         #stream {
                             #transcript {}
+                            #receipt {}
                             #activity aria-live="polite" {
                                 #partial {}
                                 .pending { .spinner {} span #status {} }
@@ -295,6 +297,16 @@ impl Desktop {
                     @if self.status.is_none() || matches!(sheet,Sheet::Api) { (control("dismiss","close","关闭  Esc")) }
                     @match sheet {
                         Sheet::Api => {(self.api_form())}
+                        Sheet::Restart(prompt) => {
+                            h2 #dialog-title { @if prompt.retry {"重新执行中断的检查？"} @else {"继续上次的任务？"} }
+                            @if prompt.retry { p.warning {"上次检查结果未知。重新执行可能重复命令的副作用。"} }
+                            @if prompt.extra>0 {p {"将增加 " (prompt.extra) " 次模型请求额度。"} }
+                            @if let Some(command)=&prompt.command { (command_warning(command)) }
+                            .actions {
+                                button.secondary data-do="dismiss" {"取消"}
+                                button.primary data-do="restart" {"确认继续"}
+                            }
+                        }
                         Sheet::Check(form) => {
                             h2 #dialog-title { @if form.revision.is_some() {"检查当前补丁"} @else {"下一轮检查命令"} }
                             p {
@@ -387,6 +399,37 @@ impl Desktop {
         }
     }
 
+    fn receipt(&self) -> Markup {
+        let Some(run) = self
+            .library
+            .latest
+            .as_ref()
+            .filter(|_| self.status.is_none())
+        else {
+            return html! {};
+        };
+        let failed = run.mode == flash::run::Mode::Verify && run.passed == Some(false);
+        let tokens = run
+            .usage
+            .prompt_tokens
+            .saturating_add(run.usage.completion_tokens);
+        html! {
+            .receipt {
+                @if failed {
+                    button.secondary data-do="verify" {"重新检查"}
+                } @else if matches!(run.status,"paused"|"open"|"check_pending"|"publishing") {
+                    button.secondary data-do="resume" { (icon("play"))
+                        @if run.status=="publishing" {"继续审阅"} @else {"继续任务"}
+                    }
+                }
+                span title=(run.id) { (run.model) }
+                @if run.requests>0 { span { (run.requests) " 次请求" } }
+                @if run.tools>0 { span { (run.tools) " 次工具调用" } }
+                @if run.reported>0 { span { (tokens) " tokens" } }
+            }
+        }
+    }
+
     pub(super) fn frame(&self) -> String {
         let notice = html! {
             @if let Some(text) = &self.error { .toast { span {(text)} (control("dismiss","close","关闭提示")) } }
@@ -410,6 +453,7 @@ impl Desktop {
         let rows = html! { @for msg in &self.messages { (row(msg)) } };
         json!({
             "parts":{
+                "receipt":self.receipt().into_string(),
                 "change":self.diff_toggle().into_string(), "inspector":self.diff().into_string(),
                 "rail":self.rail().into_string(), "top":header.into_string(),
                 "greeting":self.hero().into_string(), "tools":self.tools().into_string(),

@@ -3,6 +3,7 @@
 mod api;
 mod check;
 mod library;
+mod resume;
 mod review;
 mod view;
 mod window;
@@ -33,6 +34,8 @@ enum Request {
     Leave,
     Search,
     Restore(String),
+    Resume,
+    Restart,
     Mode,
     Diff,
     Review,
@@ -58,6 +61,7 @@ enum Request {
 }
 
 enum Sheet {
+    Restart(resume::Restart),
     Check(check::Check),
     Approval(check::Check),
     Api,
@@ -220,6 +224,8 @@ impl Desktop {
             }
             Request::Search => self.search()?,
             Request::Restore(id) => self.restore(&id)?,
+            Request::Resume => return self.resume(),
+            Request::Restart => return self.restart().map(Some),
             Request::Mode => {
                 self.check = None;
                 self.mode = if self.mode == Mode::Ask {
