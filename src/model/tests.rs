@@ -260,3 +260,31 @@ async fn discovery_respects_custom_base_and_sends_no_prompt() -> Result<()> {
     assert_eq!(ids, ["alpha", "beta"]);
     Ok(())
 }
+
+#[test]
+fn only_a_leading_thinking_block_is_suppressed_across_chunks() -> Result<()> {
+    for (chunks, expected) in [
+        (vec!["\n<", "/thin", "k>hello"], "hello"),
+        (
+            vec!["<think>", "not for display", "</th", "ink>", "answer"],
+            "answer",
+        ),
+        (
+            vec!["Use ", "<think>", " in the example"],
+            "Use <think> in the example",
+        ),
+        (vec!["<th"], "<th"),
+        (vec!["  <div>hello</div>"], "  <div>hello</div>"),
+    ] {
+        let mut decoder = Decoder::default();
+        let mut shown = String::new();
+        for (i, s) in chunks.iter().enumerate() {
+            let reason = (i + 1 == chunks.len()).then_some("stop");
+            let frame = json!({"choices":[{"delta":{"content":s},"finish_reason":reason}]});
+            decoder.json(&serde_json::to_vec(&frame)?, &mut |s| shown.push_str(s))?;
+        }
+        assert_eq!(shown, expected);
+        assert_eq!(decoder.finish(false)?.text, expected);
+    }
+    Ok(())
+}

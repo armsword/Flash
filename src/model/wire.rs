@@ -5,12 +5,72 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Default)]
 pub(super) struct Decoder {
+    visible: Visible,
     line: Vec<u8>,
     event: Vec<u8>,
     response: Response,
     calls: BTreeMap<u64, Call>,
     reason: Option<String>,
     pub done: bool,
+}
+
+// Some local completions put a leading thinking block (or just its
+// closing tag) in content, even when separate reasoning is requested.
+// Withhold ambiguous prefixes across chunks. Never parse tags inside prose.
+#[derive(Default)]
+enum Visible {
+    #[default]
+    Start,
+    Prefix(String),
+    Hidden(String),
+    Body,
+}
+
+impl Visible {
+    fn push(&mut self, text: &str, done: bool, mut emit: impl FnMut(&str)) {
+        const OPEN: &str = "<think>";
+        const CLOSE: &str = "</think>";
+        match self {
+            Self::Body => emit(text),
+            Self::Start | Self::Prefix(_) => {
+                let mut value = match std::mem::take(self) {
+                    Self::Prefix(s) => s,
+                    _ => String::new(),
+                };
+                value.push_str(text);
+                let head = value.trim_start();
+                if let Some(body) = head.strip_prefix(OPEN) {
+                    *self = Self::Hidden(String::new());
+                    self.push(body, done, emit);
+                } else if let Some(body) = head.strip_prefix(CLOSE) {
+                    *self = Self::Body;
+                    emit(body);
+                } else if !done
+                    && value.len() < 128
+                    && (OPEN.starts_with(head) || CLOSE.starts_with(head))
+                {
+                    *self = Self::Prefix(value);
+                } else {
+                    *self = Self::Body;
+                    emit(&value);
+                }
+            }
+            Self::Hidden(tail) => {
+                tail.push_str(text);
+                if let Some((_, body)) = tail.split_once(CLOSE) {
+                    emit(body);
+                    *self = Self::Body;
+                } else {
+                    // Keep at most the suffix that could start a closing tag.
+                    if let Some(i) = tail.rfind('<').filter(|i| CLOSE.starts_with(&tail[*i..])) {
+                        tail.drain(..i);
+                    } else {
+                        tail.clear();
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Decoder {
@@ -69,10 +129,17 @@ impl Decoder {
             .get("delta")
             .or_else(|| choice.get("message"))
             .context("missing message")?;
-        if let Some(text) = piece["content"].as_str() {
-            self.response.text.push_str(text);
-            delta(text);
-        }
+        let finished = choice["finish_reason"].is_string();
+        self.visible.push(
+            piece["content"].as_str().unwrap_or_default(),
+            finished,
+            |text| {
+                if !text.is_empty() {
+                    self.response.text.push_str(text);
+                    delta(text);
+                }
+            },
+        );
         if let Some(data) = piece["reasoning_content"].as_str() {
             self.response.continuation.push_str(data);
         }
@@ -115,6 +182,10 @@ impl Decoder {
             Some("length") => bail!("model output truncated; discarded all calls"),
             _ => bail!("model did not complete the response"),
         }
+        ensure!(
+            !matches!(self.visible, Visible::Hidden(_)),
+            "unfinished thinking block; discarded all calls"
+        );
         let mut ids = HashSet::new();
         for (i, (index, call)) in self.calls.into_iter().enumerate() {
             ensure!(
