@@ -135,3 +135,16 @@ fn long_transcript() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_starter_is_always_editable_before_sending() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = app(tmp.path())?;
+    let first = app.starter();
+    app.input(key(K::Right));
+    assert_ne!(app.starter(), first);
+    assert!(matches!(app.input(key(K::Tab)), Intent::Wait));
+    assert_eq!(app.editor.text(), app.starter());
+    assert!(app.rows.is_empty());
+    Ok(())
+}

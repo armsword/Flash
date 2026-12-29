@@ -29,6 +29,8 @@ pub fn indexed(c: Color) -> Color {
         MUTED => 245,
         LINE => 239,
         MINT => 79,
+        Color::Rgb(161, 249, 218) | Color::Rgb(137, 240, 209) => 122,
+        Color::Rgb(86, 211, 187) | Color::Rgb(71, 191, 176) => 73,
         PEACH => 216,
         BLUE => 111,
         RED => 210,
@@ -98,18 +100,27 @@ pub fn center(f: &mut Frame<'_>, y: u16, text: &str, style: impl Into<Style>) {
     );
 }
 
+pub const BRAND_WIDTH: u16 = 51;
+
 pub fn brand(f: &mut Frame<'_>, x: u16, y: u16) {
-    let lightning = ["   ▗██▘", " ▗███▘ ", "▝▀███▛ ", " ▗█▛   ", "▝▘     "];
+    let lightning = ["   ▟███▛", " ▗███▛  ", "███████▛", "  ▟██▘  ", " ▝▀     "];
     let letters = [
-        "█▀▀▀▀  █       ▄▀▀▄   ▄▀▀▀▀  █   █",
-        "█      █      █    █  █      █   █",
-        "█▀▀▀   █      █▀▀▀▀█  ▀▀▀▀▄  █▀▀▀█",
-        "█      █      █    █      █  █   █",
-        "▀      ▀▀▀▀▀  ▀    ▀  ▀▀▀▀   ▀   ▀",
+        "██████  ██       ▄███▄    ▄█████  ██   ██",
+        "██      ██      ██   ██  ██       ██   ██",
+        "█████   ██      ███████   ▀████▄  ███████",
+        "██      ██      ██   ██       ██  ██   ██",
+        "██      ██████  ██   ██  █████▀   ██   ██",
+    ];
+    let tones = [
+        Color::Rgb(161, 249, 218),
+        Color::Rgb(137, 240, 209),
+        MINT,
+        Color::Rgb(86, 211, 187),
+        Color::Rgb(71, 191, 176),
     ];
     for (i, row) in letters.iter().enumerate() {
-        put(f, x, y + i as u16, 7, lightning[i], PEACH);
-        put(f, x + 9, y + i as u16, 38, row, MINT);
+        put(f, x, y + i as u16, 8, lightning[i], PEACH);
+        put(f, x + 10, y + i as u16, BRAND_WIDTH - 10, row, tones[i]);
     }
 }
 

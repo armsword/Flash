@@ -29,39 +29,59 @@ impl App {
     }
 
     fn welcome(&self, f: &mut Frame<'_>, rect: Rect) {
-        let tall = rect.height >= 12 && rect.width >= 48;
-        let w = rect.width.min(64);
-        let x = rect.x + (rect.width - w) / 2;
-        let y = rect.y + rect.height.saturating_sub(if tall { 11 } else { 5 }) / 2;
-        if tall {
-            brand(f, x, y);
+        if rect.height < 3 {
+            return;
         }
-        let y = if tall { y + 7 } else { y };
-        let (title, subtitle, hint) = if self.profile.is_none() {
-            (
-                "先连接一个模型",
-                "输入 /model 完成配置，或用 /demo 查看离线演示。",
-                "/model   配置模型     /demo   运行演示",
-            )
+        let tall = rect.height >= 11 && rect.width >= BRAND_WIDTH;
+        let w = rect.width.min(BRAND_WIDTH + 3);
+        let x = rect.x + (rect.width - w) / 2;
+        let top = rect.y + rect.height.saturating_sub(if tall { 11 } else { 5 }) / 2;
+        if tall {
+            brand(f, x, top);
+        }
+        let y = top + if tall { 7 } else { 0 };
+        let (title, description) = if self.profile.is_none() {
+            ("连接你的模型", "选择服务并填写密钥，或稍后再配置。")
         } else if self.project.is_none() {
             (
                 "想聊点什么？",
-                "当前没有打开项目，Flash 不会读取本地文件。",
-                "/open   打开 Git 项目     /model   切换模型",
+                "当前没有打开项目。用 /open 路径连接 Git 仓库。",
             )
         } else {
-            (
-                "想在这个项目里做什么？",
-                "可以问代码问题，也可以直接描述要做的改动。",
-                "试试  帮我梳理这个项目的入口和调用关系",
-            )
+            ("想在这个项目里做什么？", "输入任务，或从下面的示例开始。")
         };
         put(f, x, y, w, title, bold(TEXT));
         if y + 1 < rect.bottom() {
-            put(f, x, y + 1, w, subtitle, SOFT);
+            put(f, x, y + 1, w, description, MUTED);
         }
         if y + 3 < rect.bottom() {
-            put(f, x, y + 3, w, hint, MUTED);
+            let right = if w >= 48 { "  Tab 填入" } else { "  Tab" };
+            let choice = self.starter();
+            let text = fit(choice, w.saturating_sub(right.width() as u16 + 3));
+            let line = Line::from(vec![span("›  ", PEACH), span(text, SOFT)]);
+            rich(f, x, y + 3, w, &line);
+            put(
+                f,
+                x + w - right.width() as u16,
+                y + 3,
+                right.width() as u16,
+                right,
+                MINT,
+            );
+            if y + 5 < rect.bottom() && self.editor.text().is_empty() {
+                for i in 0..3 {
+                    let selected = i == self.starter_index;
+                    put(
+                        f,
+                        x + i as u16 * 3,
+                        y + 5,
+                        2,
+                        "━━",
+                        if selected { MINT } else { LINE },
+                    );
+                }
+                put(f, x + 11, y + 5, w - 11, "← → 切换", MUTED);
+            }
         }
     }
 

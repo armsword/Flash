@@ -216,7 +216,7 @@ impl Setup<'_> {
             };
             put(f, x, bottom + 2, w, hint, SOFT);
         } else {
-            let show_logo = !compact && w >= 46;
+            let show_logo = !compact && w >= BRAND_WIDTH;
             if show_logo {
                 brand(f, x, top);
             } else {
@@ -231,14 +231,7 @@ impl Setup<'_> {
             put(f, x, y, w, heading, bold(TEXT));
             put(f, x + w - 7, y, 7, "01 / 02", MINT);
             if !compact {
-                put(
-                    f,
-                    x,
-                    y + 1,
-                    w,
-                    "连接模型后，就可以提问或交给 Flash 一项任务。",
-                    SOFT,
-                );
+                put(f, x, y + 1, w, "连接后即可提问、修改代码和运行测试。", SOFT);
             }
             let y = y + if compact { 2 } else { 4 };
             let step = if area.height < 16 { 1 } else { 2 };

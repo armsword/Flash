@@ -45,6 +45,7 @@ pub struct App {
     applied: Vec<String>,
     origin: Option<Config>,
     pub choice: usize,
+    pub starter_index: usize,
     pub input_width: u16,
     pub page: usize,
     previous: Vec<String>,
@@ -107,6 +108,7 @@ impl App {
             applied: vec![],
             origin: None,
             choice: 0,
+            starter_index: 0,
             input_width: 72,
             page: 10,
             previous: vec![],
@@ -124,6 +126,7 @@ impl App {
         self.applied.clear();
         self.origin = None;
         self.rows.clear();
+        self.starter_index = 0;
         self.files = Default::default();
         self.rendered = Default::default();
         self.previous.clear();
@@ -131,6 +134,20 @@ impl App {
         self.saved_input.clear();
         self.hint.clear();
         self.scroll = 0;
+    }
+
+    pub fn starter(&self) -> &'static str {
+        let starters = match (self.profile.is_some(), self.project.is_some()) {
+            (false, true) => ["/model", "/demo", "/history"],
+            (false, false) => ["/model", "/open ", "/help"],
+            (true, false) => ["/open ", "聊聊一个技术方案的取舍", "/model"],
+            (true, true) => [
+                "从入口开始，带我读懂这个项目。",
+                "找出一个缺少测试的边界条件。",
+                "帮我给核心逻辑补一个回归测试。",
+            ],
+        };
+        starters[self.starter_index]
     }
 
     pub fn menu(&self) -> Vec<(&'static str, &'static str)> {
@@ -206,11 +223,17 @@ impl App {
         let ctrl = key.modifiers.contains(M::CONTROL);
         let menu = self.menu();
         let busy = self.busy.is_some();
+        let starter = !busy && self.rows.is_empty() && self.editor.text().is_empty();
         self.hint.clear();
         if !(ctrl && key.code == K::Char('c')) {
             self.quit = None;
         }
         match key.code {
+            K::Left | K::Right if starter => {
+                self.starter_index =
+                    (self.starter_index + if key.code == K::Left { 2 } else { 1 }) % 3
+            }
+            K::Tab if starter => self.editor = Editor::new(self.starter()),
             K::Esc if busy => return Intent::Stop,
             K::Esc if !menu.is_empty() => {
                 self.editor = Editor::default();
