@@ -71,6 +71,8 @@ fn tag(status: &str) -> Markup {
     let (text, style) = match status {
         "verified" => ("Verified", "pass"),
         "answered" => ("Answered", ""),
+        "uninspected" => ("No repository read", "warn"),
+        "no_changes" => ("No changes", "warn"),
         "applied" => ("Applied", "pass"),
         "unverified" => ("Unverified", "warn"),
         "paused" => ("Paused", "warn"),

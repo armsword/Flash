@@ -161,6 +161,7 @@ pub struct State<'a> {
     pub done: bool,
     pub publishing: Option<Direction>,
     pub applied: bool,
+    pub inspected: bool,
     pub plan: Option<&'a str>,
     pub reply: Option<&'a Response>,
     answered: usize,
@@ -189,6 +190,7 @@ impl<'a> State<'a> {
             done: false,
             publishing: None,
             applied: false,
+            inspected: false,
             plan: None,
             reply: None,
             answered: 0,
@@ -253,6 +255,9 @@ impl<'a> State<'a> {
                         .and_then(|r| r.calls.get(self.answered))
                         .context("orphan tool result")?;
                     ensure!(call.id == *id, "out-of-order tool result");
+                    if output.ok && matches!(call.name.as_str(), "read" | "list" | "search") {
+                        self.inspected = true;
+                    }
                     if output.ok && call.name == "plan" {
                         self.plan = Some(&output.text);
                     }
@@ -334,7 +339,13 @@ impl<'a> State<'a> {
         }
         if self.done {
             return if self.spec.mode == Mode::Ask {
-                "answered"
+                if self.inspected {
+                    "answered"
+                } else {
+                    "uninspected"
+                }
+            } else if self.tree == self.spec.base {
+                "no_changes"
             } else if self.last_check.is_some_and(Check::passed) {
                 "verified"
             } else {
@@ -451,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn no_check_is_unverified_and_budget_survives_restart() -> Result<()> {
+    fn no_change_is_explicit_and_budget_survives_restart() -> Result<()> {
         let mut spec = fixture();
         spec.max_requests = 1;
         spec.check = None;
@@ -480,7 +491,7 @@ mod tests {
         assert!(matches!(State::from(&log)?.next(), Action::Request));
         push(&mut log, assistant(&[]));
         push(&mut log, Event::Done);
-        assert_eq!(State::from(&log)?.status(), "unverified");
+        assert_eq!(State::from(&log)?.status(), "no_changes");
         Ok(())
     }
 }

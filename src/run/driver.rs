@@ -353,7 +353,9 @@ mod tests {
         assert!(driver.resume(0, false).is_err());
         driver.resume(0, true)?;
         driver.drive(&mut Script::default()).await?;
-        assert_eq!(State::from(log.records())?.status(), "verified");
+        let state = State::from(log.records())?;
+        assert_eq!(state.status(), "no_changes");
+        assert!(state.last_check.is_some_and(check::Check::passed));
         Ok(())
     }
 

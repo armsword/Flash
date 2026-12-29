@@ -172,7 +172,8 @@ fn loopback_coding_and_read_only_tasks() {
         .unwrap();
     assert!(ask.status.success(), "{ask:?}");
     let output: Value = serde_json::from_slice(&ask.stdout).unwrap();
-    assert_eq!(output["status"], "answered");
+    assert_eq!(output["status"], "uninspected");
+    assert_eq!(output["inspected"], false);
     assert_eq!(output["tree"], output["base"]);
     let requests = server.join().unwrap();
     assert_eq!(requests[2]["tools"].as_array().unwrap().len(), 4);
@@ -376,4 +377,29 @@ async fn loopback_review_is_private_read_only_and_replays_a_revision() {
     );
     let root = reqwest::Url::parse(url).unwrap().join("/").unwrap();
     assert_eq!(client.get(root).send().await.unwrap().status(), 404);
+}
+
+#[test]
+fn loopback_text_claims_are_not_repository_evidence() {
+    let fixture = Fixture::new();
+    let (url, server) = serve(vec![
+        response("fixed it", &[]),
+        response("I read the file", &[]),
+    ]);
+    let run = fixture.json(&[
+        "run",
+        "repair",
+        "--base-url",
+        &url,
+        "--model",
+        "test",
+        "--check",
+        "true",
+    ]);
+    assert_eq!(run["passed"], true);
+    assert_eq!(run["status"], "no_changes");
+    let ask = fixture.json(&["ask", "inspect", "--base-url", &url, "--model", "test"]);
+    assert_eq!(ask["status"], "uninspected");
+    assert_eq!(ask["inspected"], false);
+    server.join().unwrap();
 }

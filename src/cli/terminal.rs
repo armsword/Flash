@@ -97,6 +97,13 @@ impl Observer for Progress {
 }
 
 pub fn finish(s: &Summary) {
+    match s.status {
+        "uninspected" => {
+            eprintln!("  No successful repository read. Treat this answer as unverified.")
+        }
+        "no_changes" => eprintln!("  The proposal contains no changes."),
+        _ => {}
+    }
     if let Some(answer) = &s.answer {
         println!("{}", clean(answer));
     }

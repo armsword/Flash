@@ -26,6 +26,7 @@ pub struct Summary {
     pub usage: Usage,
     pub reported: usize,
     pub tools: usize,
+    pub inspected: bool,
     pub skipped: usize,
     pub check: Option<String>,
     pub passed: Option<bool>,
@@ -54,6 +55,7 @@ impl Summary {
             budget: state.budget,
             reported: state.reported,
             usage: state.usage,
+            inspected: state.inspected,
             tools: items
                 .iter()
                 .filter(|item| matches!(&item.event,Event::Result{output} if output.id.is_some()))
