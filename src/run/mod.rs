@@ -1,5 +1,6 @@
 //! The state machine is a projection of immutable records. The driver and
 //! read-only clients use the same rules for pending work and verification.
+mod context;
 use crate::{
     check::Check,
     journal::{Journal, Record},
@@ -7,6 +8,7 @@ use crate::{
     tools::{Call, Policy},
 };
 use anyhow::{Context, Result, ensure};
+pub use context::{Prompt, build_prompt};
 use serde::{Deserialize, Serialize};
 
 pub type Log = Journal<Event>;
