@@ -1,5 +1,6 @@
 //! Content-addressed snapshots, shared across independent runs in a project.
 mod checkout;
+mod publish;
 pub use checkout::git_root;
 
 use anyhow::{Context, Result, ensure};
