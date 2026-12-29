@@ -155,3 +155,15 @@ These are individual runs on three tasks. Settings and code changed
 between runs. No row estimates a general success rate. Prechecking can
 save all requests when a test is already green. In these trials the
 extra failure output did not improve acceptance.
+
+### Recovery after the overflow
+
+The failing verification from the third row became the parent of two
+`fork` runs. Both inherited the stricter check, including the extra cases.
+With a general hint about a standard integer method, the model tried the
+same ineffective edit three times. Flash paused after four requests.
+A second fork explicitly named `usize::div_ceil`. It needed five requests
+to produce `items.div_ceil(size)` and pass all four assertions. A new
+`verify` run repeated the check offline. Applying and undoing that result
+restored the original source byte for byte. These guided attempts do not
+count towards the table.
