@@ -2,7 +2,7 @@ use flash::{
     diff::FileDiff,
     review::{Review, Summary, target},
     run::{Event, Item, Mode, Observer},
-    tools::clip,
+    tools::{Call, clip},
 };
 use serde_json::json;
 use std::{
@@ -117,7 +117,7 @@ impl Observer for Progress {
         }
     }
 
-    fn committed(&mut self, item: &Item) {
+    fn committed(&mut self, item: &Item, call: Option<&Call>) {
         if self.events {
             eprintln!("{}", event(item));
             return;
@@ -126,18 +126,6 @@ impl Observer for Progress {
             return;
         }
         match &item.event {
-            Event::Assistant { reply, .. } => {
-                for call in &reply.calls {
-                    if call.name != "check" && call.name != "plan" {
-                        eprintln!(
-                            "  {:>3}  {:<9} {}",
-                            item.seq,
-                            clean(&call.name),
-                            clean(&target(call))
-                        );
-                    }
-                }
-            }
             Event::RequestFailed { message, .. } => {
                 eprintln!("  {:>3}  {}", item.seq, clean(message))
             }
@@ -165,6 +153,16 @@ impl Observer for Progress {
                             clean(&clip(check.output.trim(), 1024)).replace('\n', "\n       ")
                         );
                     }
+                } else if output.ok
+                    && let Some(call) = call
+                    && call.name != "plan"
+                {
+                    eprintln!(
+                        "  {:>3}  {:<9} {}",
+                        item.seq,
+                        clean(&call.name),
+                        clean(&target(call))
+                    );
                 } else if !output.ok {
                     eprintln!("  {:>3}  {}", item.seq, clean(&output.text));
                 }

@@ -52,11 +52,23 @@ impl Fixture {
 #[test]
 fn demo_is_self_contained_and_replayable() {
     let fixture = Fixture::new();
-    let summary = fixture.json(&["demo"]);
+    let demo = fixture.run(&["demo"]);
+    let summary = fixture.json(&["runs"])[0].clone();
     assert_eq!(summary["status"], "verified");
     let id = summary["id"].as_str().unwrap();
     assert_eq!(fixture.json(&["runs"])[0], summary);
     let review = fixture.json(&["show", id]);
+    let edit = review["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["kind"] == "edit")
+        .unwrap();
+    assert!(
+        String::from_utf8(demo.stderr)
+            .unwrap()
+            .contains(&format!("{}  edit", edit["seq"]))
+    );
     let checks: Vec<_> = review["steps"]
         .as_array()
         .unwrap()

@@ -12,7 +12,7 @@ use std::{
 };
 
 pub trait Observer {
-    fn committed(&mut self, _: &Item) {}
+    fn committed(&mut self, _: &Item, _: Option<&crate::tools::Call>) {}
     fn delta(&mut self, _: &str) {}
 }
 impl Observer for () {}
@@ -89,7 +89,21 @@ fn stalled(records: &[Item], tree: &str) -> bool {
 
 impl Driver<'_> {
     pub fn commit(&mut self, event: Event) -> Result<()> {
-        self.observer.committed(self.log.append(event)?);
+        self.log.append(event)?;
+        let history = self.log.records();
+        let item = history.last().unwrap();
+        let call = match &item.event {
+            Event::Result { output } => history
+                .iter()
+                .rev()
+                .find_map(|r| match &r.event {
+                    Event::Assistant { reply, .. } => Some(&reply.calls),
+                    _ => None,
+                })
+                .and_then(|calls| calls.iter().find(|c| Some(&c.id) == output.id.as_ref())),
+            _ => None,
+        };
+        self.observer.committed(item, call);
         Ok(())
     }
 
