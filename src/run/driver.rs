@@ -1,0 +1,382 @@
+use super::{Action, Event, Item, Log, Output, State, build_prompt};
+use crate::{
+    check,
+    model::{Model, Transient},
+    tools::{Session, Tool, clip},
+    workspace::Store,
+};
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
+
+pub trait Observer {
+    fn committed(&mut self, _: &Item) {}
+    fn delta(&mut self, _: &str) {}
+}
+impl Observer for () {}
+
+pub struct Driver<'a> {
+    pub log: &'a mut Log,
+    pub store: &'a Store,
+    pub observer: &'a mut dyn Observer,
+}
+
+// Reading a file grants edit access only within the same run. Restore that
+// capability from successful receipts, never from the model's intentions.
+fn observed(log: &Log) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut calls = &[][..];
+    for item in log.records() {
+        match &item.event {
+            Event::Assistant { reply, .. } => calls = &reply.calls,
+            Event::Result { output } if output.ok => {
+                if let Some(call) = calls
+                    .iter()
+                    .find(|call| Some(&call.id) == output.id.as_ref())
+                    && matches!(call.name.as_str(), "read" | "create")
+                    && let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments)
+                    && let Some(path) = args["path"].as_str()
+                {
+                    seen.insert(path.into());
+                }
+            }
+            _ => {}
+        }
+    }
+    seen
+}
+
+impl Driver<'_> {
+    pub fn commit(&mut self, event: Event) -> Result<()> {
+        self.observer.committed(self.log.append(event)?);
+        Ok(())
+    }
+
+    pub fn resume(&mut self, extra_requests: usize, retry_check: bool) -> Result<()> {
+        let state = State::from(self.log.records())?;
+        ensure!(!state.done, "run is complete; fork it for further work");
+        ensure!(
+            state.uncertain == retry_check,
+            "use --retry-check only to explicitly repeat an interrupted check"
+        );
+        ensure!(
+            extra_requests <= 500 && state.budget + extra_requests <= 1000,
+            "request limit exceeded"
+        );
+        self.commit(Event::Resumed {
+            extra_requests,
+            retry_check,
+        })
+    }
+
+    pub fn pause(&mut self, reason: impl Into<String>) -> Result<()> {
+        self.commit(Event::Paused {
+            reason: reason.into(),
+        })
+    }
+
+    /// Run until a durable pause or completion. Dropping the future cancels
+    /// active I/O. A missing check receipt remains visible on the next open.
+    pub async fn drive(&mut self, model: &mut impl Model) -> Result<()> {
+        let state = State::from(self.log.records())?;
+        ensure!(
+            !state.done && state.paused.is_none(),
+            "run must be new or explicitly resumed"
+        );
+        let spec = state.spec.clone();
+        let base = self.store.load(&spec.base)?;
+        let mut tree = self.store.load(state.tree)?;
+        let mut seen = observed(self.log);
+        let mut retries = 0;
+        loop {
+            let state = State::from(self.log.records())?;
+            let action = state.next();
+            match action {
+                Action::Pause(reason) => return self.pause(reason),
+                Action::Finish => return self.commit(Event::Done),
+                Action::Request => {
+                    let prompt = build_prompt(self.store, &base, &tree, self.log.records())?;
+                    self.commit(Event::Request {
+                        input_bytes: prompt.input_bytes,
+                        omitted: prompt.omitted,
+                    })?;
+                    let start = Instant::now();
+                    let result = model
+                        .complete(&prompt.messages, spec.policy(), &mut |s| {
+                            self.observer.delta(s)
+                        })
+                        .await;
+                    match result {
+                        Ok(reply) => {
+                            retries = 0;
+                            self.commit(Event::Assistant {
+                                reply,
+                                elapsed_ms: start.elapsed().as_millis() as u64,
+                            })?;
+                        }
+                        Err(err) => {
+                            let transient = err.is::<Transient>();
+                            let message = format!("{err:#}");
+                            self.commit(Event::RequestFailed {
+                                message: message.clone(),
+                                transient,
+                            })?;
+                            if !transient || retries >= 2 {
+                                return self.pause(message);
+                            }
+                            retries += 1;
+                            tokio::time::sleep(Duration::from_millis(250 * retries)).await;
+                        }
+                    }
+                }
+                Action::Tool(_) | Action::Verify => {
+                    let (id, tool) = match action {
+                        Action::Tool(call) => (Some(call.id.clone()), call.parse(spec.policy())),
+                        _ => (None, Ok(Tool::Check {})),
+                    };
+                    let revision = state.tree.to_owned();
+                    let output = if matches!(tool, Ok(Tool::Check {})) {
+                        let command = spec.check.as_deref().context("no check selected")?;
+                        self.commit(Event::CheckStarted {
+                            tree: revision.clone(),
+                        })?;
+                        let check = check::run(
+                            self.store,
+                            &tree,
+                            command,
+                            Duration::from_secs(spec.check_secs),
+                        )
+                        .await?;
+                        let status = if check.timed_out {
+                            "timed out".into()
+                        } else if let Some(code) = check.code {
+                            format!("exit {code}")
+                        } else {
+                            "terminated by signal".into()
+                        };
+                        let text = format!("Check {status}\n{}", clip(&check.output, 14 * 1024));
+                        Output {
+                            id,
+                            ok: check.passed(),
+                            text,
+                            tree: revision,
+                            check: Some(check),
+                        }
+                    } else {
+                        let mut session = Session {
+                            store: self.store,
+                            base: &base,
+                            tree: &mut tree,
+                            seen: &mut seen,
+                        };
+                        let mut edited = false;
+                        let result = tool.and_then(|tool| {
+                            edited = matches!(
+                                tool,
+                                Tool::Edit { .. } | Tool::Create { .. } | Tool::Delete { .. }
+                            );
+                            session.execute(tool)
+                        });
+                        let ok = result.is_ok();
+                        let text = result.unwrap_or_else(|e| format!("Tool rejected: {e:#}"));
+                        let tree = if edited && ok {
+                            self.store.save(&tree)?
+                        } else {
+                            revision
+                        };
+                        Output {
+                            id,
+                            ok,
+                            text,
+                            tree,
+                            check: None,
+                        }
+                    };
+                    self.commit(Event::Result { output })?;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        model::Response,
+        run::{Spec, fixture},
+        tools::{Call, Policy},
+        workspace::Tree,
+    };
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    #[derive(Default)]
+    struct Script {
+        replies: std::collections::VecDeque<Result<Response>>,
+        prompts: Vec<Vec<Value>>,
+    }
+
+    impl Model for Script {
+        async fn complete(
+            &mut self,
+            messages: &[Value],
+            _: Policy,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<Response> {
+            self.prompts.push(messages.to_vec());
+            self.replies.pop_front().expect("unexpected request")
+        }
+    }
+
+    fn setup(check: &str) -> Result<(TempDir, Store, Log, Spec)> {
+        let tmp = TempDir::new()?;
+        let store = Store(tmp.path().into());
+        let tree = Tree::from([("number".into(), store.entry(b"1", 0o644)?)]);
+        let mut spec = fixture();
+        spec.check = Some(check.into());
+        spec.base = store.save(&tree)?;
+        spec.start = spec.base.clone();
+        let mut log = Log::open(&tmp.path().join("log"), true)?;
+        log.append(Event::Started {
+            spec: Box::new(spec.clone()),
+        })?;
+        Ok((tmp, store, log, spec))
+    }
+
+    fn edit() -> Response {
+        Response::new(
+            "repair".into(),
+            vec![
+                Call {
+                    id: "r".into(),
+                    name: "read".into(),
+                    arguments: json!({"path":"number"}).to_string(),
+                },
+                Call {
+                    id: "e".into(),
+                    name: "edit".into(),
+                    arguments: json!({"path":"number","old":"1","new":"2"}).to_string(),
+                },
+            ],
+        )
+    }
+    fn answer() -> Response {
+        Response::new("finished".into(), vec![])
+    }
+
+    #[tokio::test]
+    async fn failed_auto_check_returns_to_model_then_rechecks_the_edit() -> Result<()> {
+        let (_tmp, store, mut log, spec) =
+            setup("test \"$(cat number)\" = 2 || { echo 'wrong number'; exit 1; }")?;
+        let mut script = Script::default();
+        script
+            .replies
+            .extend([Ok(answer()), Ok(edit()), Ok(answer())]);
+        Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        }
+        .drive(&mut script)
+        .await?;
+        let state = State::from(log.records())?;
+        assert_eq!(state.status(), "verified");
+        assert_eq!(state.requests, 3);
+        assert!(
+            script.prompts[1].last().unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .contains("wrong number")
+        );
+        assert_eq!(store.get(&store.load(state.tree)?["number"].id)?, b"2");
+        assert_eq!(store.get(&store.load(&spec.base)?["number"].id)?, b"1");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reopen_between_calls_preserves_read_grants_and_avoids_replay() -> Result<()> {
+        let (tmp, store, mut log, spec) = setup("true")?;
+        log.append(Event::Assistant {
+            reply: edit(),
+            elapsed_ms: 1,
+        })?;
+        log.append(Event::Result {
+            output: Output {
+                id: Some("r".into()),
+                ok: true,
+                tree: spec.base,
+                text: "1".into(),
+                check: None,
+            },
+        })?;
+        drop(log);
+        let mut log = Log::open(&tmp.path().join("log"), false)?;
+        let mut script = Script::default();
+        script.replies.push_back(Ok(answer()));
+        let mut driver = Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        };
+        driver.resume(0, false)?;
+        driver.drive(&mut script).await?;
+        assert_eq!(
+            script.prompts[0]
+                .iter()
+                .filter(|m| m["tool_call_id"] == "r")
+                .count(),
+            1
+        );
+        let state = State::from(log.records())?;
+        assert_eq!(store.get(&store.load(state.tree)?["number"].id)?, b"2");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn no_silent_replay_after_lost_receipt() -> Result<()> {
+        let (tmp, store, mut log, spec) = setup("true")?;
+        log.append(Event::Assistant {
+            reply: answer(),
+            elapsed_ms: 1,
+        })?;
+        log.append(Event::CheckStarted { tree: spec.base })?;
+        drop(log);
+        let mut log = Log::open(&tmp.path().join("log"), false)?;
+        let mut driver = Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        };
+        assert!(driver.resume(0, false).is_err());
+        driver.resume(0, true)?;
+        driver.drive(&mut Script::default()).await?;
+        assert_eq!(State::from(log.records())?.status(), "verified");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn transport_retries_are_charged_and_capped() -> Result<()> {
+        let (_tmp, store, mut log, _) = setup("true")?;
+        let mut script = Script::default();
+        for _ in 0..3 {
+            script
+                .replies
+                .push_back(Err(Transient("busy".into()).into()));
+        }
+        Driver {
+            log: &mut log,
+            store: &store,
+            observer: &mut (),
+        }
+        .drive(&mut script)
+        .await?;
+        let state = State::from(log.records())?;
+        assert_eq!(state.paused, Some("busy"));
+        assert_eq!(state.requests, 3);
+        assert_eq!(script.prompts[0], script.prompts[2]);
+        Ok(())
+    }
+}

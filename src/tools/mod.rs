@@ -78,7 +78,7 @@ impl Call {
         let tool: Tool = serde_json::from_value(json!({"name":self.name,"arguments":arguments}))?;
         match tool {
             Tool::Check {} => ensure!(policy.check && !policy.read_only, "check unavailable"),
-            Tool::Edit { .. } | Tool::Create { .. } | Tool::Delete { .. } => {
+            Tool::Edit { .. } | Tool::Create { .. } | Tool::Delete { .. } | Tool::Diff {} => {
                 ensure!(!policy.read_only, "read-only run")
             }
             _ => {}
