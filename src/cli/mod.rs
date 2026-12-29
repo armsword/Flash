@@ -1,0 +1,153 @@
+mod demo;
+mod terminal;
+
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand};
+use flash::{
+    model::Model,
+    project::Project,
+    review::Summary,
+    run::{Driver, Log, State},
+};
+use std::{env, path::PathBuf};
+pub use terminal::clean;
+
+#[derive(Parser)]
+#[command(
+    name = "flash",
+    version,
+    about = "Run a coding agent. Review the evidence. Keep your checkout.",
+    arg_required_else_help = true
+)]
+struct Cli {
+    /// Select a Git checkout
+    #[arg(short = 'C', global = true, default_value = ".")]
+    directory: PathBuf,
+    /// Write machine-readable JSON to stdout
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Repair a Rust example offline using real checks
+    Demo,
+    /// List runs for this checkout, most recently updated first
+    Runs,
+    /// Inspect a run and its tool output
+    Show(Select),
+    /// Print a Git patch without changing the checkout
+    Diff(Select),
+}
+
+#[derive(Args)]
+struct Select {
+    /// Run ID or unique prefix (defaults to most recently updated)
+    id: Option<String>,
+    /// Review the state immediately after an event
+    #[arg(long)]
+    at: Option<usize>,
+}
+
+fn home() -> Result<PathBuf> {
+    if let Some(dir) = env::var_os("FLASH_HOME") {
+        return Ok(dir.into());
+    }
+    let base = env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+        .context("set FLASH_HOME to an absolute directory outside the checkout")?;
+    Ok(base.join("flash"))
+}
+
+fn print_json(value: &impl serde::Serialize) -> Result<()> {
+    println!("{}", serde_json::to_string(value)?);
+    Ok(())
+}
+
+async fn execute(
+    project: &Project,
+    id: String,
+    mut log: Log,
+    mut model: impl Model,
+    json: bool,
+) -> Result<u8> {
+    let mut observer = terminal::Progress { json };
+    if !json {
+        terminal::header(&Summary::new(&id, log.records())?);
+    }
+    let mut driver = Driver {
+        store: &project.store,
+        log: &mut log,
+        observer: &mut observer,
+    };
+    let mut interrupted = false;
+    tokio::select! {
+        result=driver.drive(&mut model)=>{
+            if let Err(err)=result{driver.pause(format!("{err:#}"))?;}
+        }
+        _=tokio::signal::ctrl_c()=>{
+            interrupted=true;
+            driver.pause("interrupted")?;
+        }
+    }
+    let summary = Summary::new(&id, log.records())?;
+    if json {
+        print_json(&summary)?;
+    } else {
+        terminal::finish(&summary);
+    }
+    Ok(if interrupted {
+        130
+    } else if State::from(log.records())?.done {
+        0
+    } else {
+        2
+    })
+}
+
+pub async fn run() -> Result<u8> {
+    let cli = Cli::parse();
+    let project = Project::open(&cli.directory, &home()?)?;
+    match cli.command {
+        Command::Demo => {
+            let (id, log) = project.create(demo::spec(&project.store)?)?;
+            return execute(&project, id, log, demo::Demo, cli.json).await;
+        }
+        Command::Runs => {
+            let mut runs = vec![];
+            for id in project.ids()? {
+                match project.summary(&id) {
+                    Ok(summary) => runs.push(summary),
+                    Err(err) => eprintln!("flash: cannot read {id}: {}", clean(&err.to_string())),
+                }
+            }
+            if cli.json {
+                print_json(&runs)?
+            } else {
+                terminal::list(&runs);
+            }
+        }
+        Command::Show(select) => {
+            let id = project.resolve(select.id.as_deref())?;
+            let review = project.review(&id, select.at)?;
+            if cli.json {
+                print_json(&review)?
+            } else {
+                terminal::review(&review);
+            }
+        }
+        Command::Diff(select) => {
+            let id = project.resolve(select.id.as_deref())?;
+            let review = project.review(&id, select.at)?;
+            if cli.json {
+                print_json(&review.files)?
+            } else {
+                terminal::patch(&review.files);
+            }
+        }
+    }
+    Ok(0)
+}
