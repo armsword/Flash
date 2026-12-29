@@ -34,6 +34,9 @@ fn accent(s: &str) -> String {
 pub fn header(s: &Summary) {
     eprintln!("\n  {}  {}  ·  {}", accent("Flash"), s.id, clean(&s.model));
     eprintln!("  {}\n", clean(&s.goal));
+    if !s.allow_write.is_empty() {
+        eprintln!("  Writable paths: {}", clean(&s.allow_write.join(", ")));
+    }
     if s.skipped != 0 {
         eprintln!("  {} excluded or unavailable paths", s.skipped);
     }

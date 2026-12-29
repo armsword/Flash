@@ -197,8 +197,8 @@ impl Session<'_> {
 
     fn change(&mut self, path: String, data: Option<String>, mode: u32) -> Result<String> {
         ensure!(
-            allowed(&path) && !self.scope.excludes(&path),
-            "excluded or unsafe path"
+            allowed(&path) && self.scope.writable(&path),
+            "excluded, unsafe, or outside the allowed write paths"
         );
         let mut next = self.tree.clone();
         if let Some(data) = data {

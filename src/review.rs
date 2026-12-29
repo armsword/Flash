@@ -28,6 +28,7 @@ pub struct Summary {
     pub tools: usize,
     pub inspected: bool,
     pub skipped: usize,
+    pub allow_write: Vec<String>,
     pub check: Option<String>,
     pub passed: Option<bool>,
     pub paused: Option<String>,
@@ -65,6 +66,7 @@ impl Summary {
                 .filter(|item| matches!(&item.event,Event::Result{output} if output.id.is_some()))
                 .count(),
             skipped: spec.skipped,
+            allow_write: spec.scope.allow_write.clone(),
             check: spec.check.clone(),
             passed: state.last_check.map(|c| c.passed()),
             paused: state.paused.map(str::to_owned),

@@ -29,6 +29,12 @@ pub fn build_prompt(store: &Store, base: &Tree, tree: &Tree, records: &[Item]) -
     } else {
         "\nEdit only the proposal. Give a short final summary, risks and check results. Never claim the checkout changed."
     });
+    if !spec.scope.allow_write.is_empty() {
+        system.push_str(&format!(
+            "\nYou may change only these repository paths or their descendants: {}",
+            serde_json::to_string(&spec.scope.allow_write)?
+        ));
+    }
     if let Some(command) = &spec.check {
         system.push_str(&format!("\nThe operator selected this check: {command}\nUse check to reproduce a failure and verify your repair. The command is fixed."));
     } else {

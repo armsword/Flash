@@ -55,6 +55,7 @@ impl Task {
         check: Option<String>,
         timeout: u64,
         stop_on_pass: bool,
+        allow_write: Vec<String>,
     ) -> Result<(Spec, Chat)> {
         let default = if env::var_os("DEEPSEEK_API_KEY").is_some()
             && env::var_os("OPENAI_API_KEY").is_none()
@@ -82,6 +83,7 @@ impl Task {
             skipped: 0,
             scope: Scope {
                 exclude: self.exclude,
+                allow_write,
             },
             parent: None,
         };

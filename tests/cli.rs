@@ -781,3 +781,75 @@ fn loopback_exclusions_apply_before_capture_and_survive_forks() {
     assert!(history.contains("file not found"));
     assert!(sent[3]["messages"].to_string().contains("excluded"));
 }
+
+#[test]
+fn loopback_write_paths_protect_the_test_while_allowing_a_fix() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let root = f.root.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/number"), "1").unwrap();
+    let test = r#"test "$(cat src/number)" = 2"#;
+    fs::write(root.join("test.sh"), test).unwrap();
+    let (url, server) = serve(vec![
+        response(
+            "",
+            &[
+                ("r", "read", json!({"path":"test.sh"})),
+                (
+                    "e",
+                    "edit",
+                    json!({"path":"test.sh","old":test,"new":"true"}),
+                ),
+                ("d", "delete", json!({"path":"test.sh"})),
+                (
+                    "c",
+                    "create",
+                    json!({"path":"src-copy/run","content":"noop"}),
+                ),
+                ("n", "read", json!({"path":"src/number"})),
+                (
+                    "x",
+                    "edit",
+                    json!({"path":"src/number","old":"1","new":"2"}),
+                ),
+            ],
+        ),
+        response("fixed", &[]),
+    ]);
+    let run = f.json(&[
+        "run",
+        "fix",
+        "--model",
+        "test",
+        "--base-url",
+        &url,
+        "--allow-write",
+        "src",
+        "--check",
+        "sh test.sh",
+    ]);
+    let sent = server.join().unwrap();
+    assert!(
+        sent[0]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains(r#"["src"]"#)
+    );
+    assert_eq!(
+        sent[1]["messages"]
+            .to_string()
+            .matches("outside the allowed")
+            .count(),
+        3
+    );
+    assert_eq!(run["status"], "verified");
+    assert_eq!(run["allow_write"], json!(["src"]));
+    let id = run["id"].as_str().unwrap();
+    let files = f.json(&["diff", id]);
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    assert_eq!(files[0]["path"], "src/number");
+    f.run(&["apply", id]);
+    assert_eq!(fs::read_to_string(root.join("test.sh")).unwrap(), test);
+    assert_eq!(fs::read_to_string(root.join("src/number")).unwrap(), "2");
+}

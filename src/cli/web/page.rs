@@ -187,6 +187,7 @@ pub(super) fn view(
                                 dt{"Cache hits"} dd{(s.usage.cached_tokens)}
                             }
                             dt{"Snapshot"} dd.mono{(&s.tree[..8])}
+                            @if !s.allow_write.is_empty(){dt{"May edit"} dd.mono{(s.allow_write.join(", "))}}
                             @if s.skipped>0{dt{"Skipped paths"} dd{(s.skipped)}}
                         }
                     }

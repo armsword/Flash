@@ -37,6 +37,9 @@ enum Command {
     Run {
         #[command(flatten)]
         task: task::Task,
+        /// Limit proposal changes to this file or directory (repeatable)
+        #[arg(long, value_name = "PATH")]
+        allow_write: Vec<String>,
         /// Run this shell command on model-edited code with your OS privileges
         #[arg(long)]
         check: Option<String>,
@@ -166,17 +169,24 @@ pub async fn run() -> Result<u8> {
     match cli.command {
         Command::Run {
             task,
+            allow_write,
             check,
             check_timeout,
             stop_on_pass,
         } => {
-            let (spec, model) =
-                task.prepare(&project, Mode::Propose, check, check_timeout, stop_on_pass)?;
+            let (spec, model) = task.prepare(
+                &project,
+                Mode::Propose,
+                check,
+                check_timeout,
+                stop_on_pass,
+                allow_write,
+            )?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.output).await;
         }
         Command::Ask(task) => {
-            let (spec, model) = task.prepare(&project, Mode::Ask, None, 120, false)?;
+            let (spec, model) = task.prepare(&project, Mode::Ask, None, 120, false, Vec::new())?;
             let (id, log) = project.create(spec)?;
             return execute(&project, id, log, model, cli.output).await;
         }

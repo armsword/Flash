@@ -8,6 +8,7 @@ use std::path::{Component, Path};
 #[serde(default)]
 pub struct Scope {
     pub exclude: Vec<String>,
+    pub allow_write: Vec<String>,
 }
 
 fn validate_rules(rules: &[String]) -> Result<()> {
@@ -39,7 +40,12 @@ fn matches(path: &str, rules: &[String]) -> bool {
 
 impl Scope {
     pub fn validate(&self) -> Result<()> {
-        validate_rules(&self.exclude)
+        validate_rules(&self.exclude)?;
+        validate_rules(&self.allow_write)
+    }
+
+    pub fn writable(&self, path: &str) -> bool {
+        !self.excludes(path) && (self.allow_write.is_empty() || matches(path, &self.allow_write))
     }
 
     pub fn excludes(&self, path: &str) -> bool {
@@ -55,12 +61,17 @@ mod tests {
     fn rules_match_whole_components() -> Result<()> {
         let scope = Scope {
             exclude: vec![".//private/".into(), "a/file".into()],
+            allow_write: vec!["a/".into(), "b/c".into()],
         };
         scope.validate()?;
         assert!(scope.excludes("private/a"));
         assert!(scope.excludes("a/file"));
         assert!(!scope.excludes("private-key"));
         assert!(!scope.excludes("a/filename"));
+        assert!(!scope.writable("a/file"));
+        assert!(scope.writable("a/filename"));
+        assert!(scope.writable("b/c"));
+        assert!(!scope.writable("b/copy"));
         for invalid in ["", ".", "/etc", "../a", "a/../b", "a/*", "a\\b", "*.db"] {
             assert!(validate_rules(&[invalid.into()]).is_err());
         }

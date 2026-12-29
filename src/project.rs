@@ -1,7 +1,7 @@
 //! A private run catalog per canonical checkout. No runtime data in .git.
 use crate::{
     run::{Direction, Event, Item, Log, Mode, Parent, Spec, State},
-    workspace::{Store, digest, git_root},
+    workspace::{Store, changed, digest, git_root},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -209,6 +209,12 @@ impl Project {
         };
         let base = self.store.load(&state.spec.base)?;
         let proposal = self.store.load(state.tree)?;
+        for path in changed(&base, &proposal) {
+            ensure!(
+                state.spec.scope.writable(path),
+                "write outside allowed paths: {path}"
+            );
+        }
         let (from, to) = match direction {
             Direction::Apply => (&base, &proposal),
             Direction::Undo => (&proposal, &base),
