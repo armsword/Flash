@@ -1,0 +1,233 @@
+//! A private run catalog per canonical checkout. No runtime data in .git.
+use crate::{
+    run::{Direction, Event, Item, Log, Mode, Parent, Spec, State},
+    workspace::{Store, digest, git_root},
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    fs::{self, DirBuilder, File},
+    io::Read,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone)]
+pub struct Project {
+    pub root: PathBuf,
+    pub store: Store,
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn random_id() -> Result<String> {
+    let mut bytes = [0; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(digest(&bytes)[..12].to_owned())
+}
+
+impl Project {
+    pub fn open(dir: &Path, home: &Path) -> Result<Self> {
+        let root = git_root(dir)?;
+        ensure!(home.is_absolute(), "FLASH_HOME must be an absolute path");
+        ensure!(
+            !home.starts_with(&root),
+            "store Flash data outside the checkout"
+        );
+        let mut builder = DirBuilder::new();
+        builder.recursive(true).mode(0o700).create(home)?;
+        let home = fs::canonicalize(home)?;
+        ensure!(
+            !home.starts_with(&root),
+            "store Flash data outside the checkout"
+        );
+        let path = home.join(digest(root.as_os_str().as_encoded_bytes()));
+        builder.create(path.join("runs"))?;
+        let path = path.canonicalize()?;
+        ensure!(
+            path.starts_with(home) && fs::metadata(&path)?.permissions().mode() & 0o077 == 0,
+            "Flash project state must be private"
+        );
+        Ok(Self {
+            root,
+            store: Store(path),
+        })
+    }
+
+    fn path(&self, id: &str) -> Result<PathBuf> {
+        ensure!(valid_id(id), "invalid run id");
+        Ok(self.store.0.join("runs").join(format!("{id}.log")))
+    }
+
+    pub fn ids(&self) -> Result<Vec<String>> {
+        let mut items = vec![];
+        for entry in fs::read_dir(self.store.0.join("runs"))? {
+            let entry = entry?;
+            let file = entry.file_name();
+            if let Some(id) = file.to_str().and_then(|s| s.strip_suffix(".log"))
+                && valid_id(id)
+                && entry.file_type()?.is_file()
+            {
+                let metadata = entry.metadata()?;
+                if metadata.len() != 0 {
+                    items.push((metadata.modified()?, id.to_owned()));
+                }
+            }
+        }
+        items.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(items.into_iter().map(|(_, id)| id).collect())
+    }
+
+    pub fn resolve(&self, prefix: Option<&str>) -> Result<String> {
+        let ids = self.ids()?;
+        let Some(prefix) = prefix else {
+            return ids
+                .into_iter()
+                .next()
+                .context("no runs yet; try flash demo");
+        };
+        ensure!(
+            prefix.len() >= 4,
+            "supply at least four characters of a run id"
+        );
+        let mut found = ids.into_iter().filter(|id| id.starts_with(prefix));
+        let id = found.next().context("run not found in this checkout")?;
+        ensure!(found.next().is_none(), "ambiguous run id");
+        Ok(id)
+    }
+
+    pub fn create(&self, spec: Spec) -> Result<(String, Log)> {
+        spec.validate()?;
+        self.store.load(&spec.base)?;
+        self.store.load(&spec.start)?;
+        let id = random_id()?;
+        let mut log = Log::open(&self.path(&id)?, true)?;
+        log.append(Event::Started {
+            spec: Box::new(spec),
+        })?;
+        Ok((id, log))
+    }
+
+    pub fn writer(&self, id: &str) -> Result<Log> {
+        Log::open(&self.path(id)?, false)
+    }
+
+    pub fn read(&self, id: &str, at: Option<usize>) -> Result<Vec<Item>> {
+        let mut items = Log::read(&self.path(id)?)?;
+        if let Some(seq) = at {
+            ensure!((1..=items.len()).contains(&seq), "no event {seq}");
+            items.truncate(seq);
+        }
+        Ok(items)
+    }
+
+    pub fn fork(&self, id: &str, at: Option<usize>, goal: String) -> Result<(String, Log)> {
+        let items = self.read(id, at)?;
+        let state = State::from(&items)?;
+        ensure!(
+            state.spec.mode != Mode::Demo,
+            "demo proposals are self-contained"
+        );
+        let mut spec = state.spec.clone();
+        spec.start = state.tree.to_owned();
+        spec.goal = goal;
+        spec.parent = Some(Parent {
+            id: id.into(),
+            seq: items.len(),
+        });
+        self.create(spec)
+    }
+
+    pub fn publish(&self, id: &str, direction: Direction) -> Result<()> {
+        let mut log = self.writer(id)?;
+        let state = State::from(log.records())?;
+        ensure!(
+            state.spec.mode == Mode::Propose && state.done,
+            "only complete coding proposals can be applied"
+        );
+        ensure!(state.spec.base != state.tree, "proposal has no changes");
+        let recovering = match state.publishing {
+            Some(active) if active != direction => {
+                bail!("finish the interrupted {active:?} operation first")
+            }
+            Some(_) => true,
+            None => {
+                ensure!(
+                    state.applied == (direction == Direction::Undo),
+                    "proposal already in requested state"
+                );
+                false
+            }
+        };
+        let base = self.store.load(&state.spec.base)?;
+        let proposal = self.store.load(state.tree)?;
+        let (from, to) = match direction {
+            Direction::Apply => (&base, &proposal),
+            Direction::Undo => (&proposal, &base),
+        };
+        self.store.publish(&self.root, from, to, recovering, || {
+            log.append(Event::Publishing { direction })?;
+            Ok(())
+        })?;
+        log.append(Event::Published { direction })?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::Response, run::fixture, workspace::Tree};
+    use std::process::Command;
+
+    #[test]
+    fn offline_review_fork_and_reconciled_publication() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        assert!(
+            Command::new("git")
+                .arg("init")
+                .current_dir(dir.path())
+                .output()?
+                .status
+                .success()
+        );
+        let project = Project::open(dir.path(), home.path())?;
+        let mut spec = fixture();
+        spec.base = project.store.save(&Tree::new())?;
+        spec.start = project.store.save(&Tree::from([(
+            "a".into(),
+            project.store.entry(b"one", 0o644)?,
+        )]))?;
+        spec.check = None;
+        let (id, mut log) = project.create(spec)?;
+        log.append(Event::Assistant {
+            reply: Response::new("ok".into(), vec![]),
+            elapsed_ms: 0,
+        })?;
+        log.append(Event::Done)?;
+        assert!(project.publish(&id, Direction::Apply).is_err());
+        log.append(Event::Publishing {
+            direction: Direction::Apply,
+        })?;
+        drop(log);
+        assert_eq!(project.resolve(Some(&id[..6]))?, id);
+        assert!(project.read("../../", None).is_err());
+        assert!(project.read(&id, Some(999)).is_err());
+        assert!(project.publish(&id, Direction::Undo).is_err());
+        project.publish(&id, Direction::Apply)?;
+        assert_eq!(fs::read(project.root.join("a"))?, b"one");
+        let records = project.read(&id, None)?;
+        assert!(State::from(&records)?.applied);
+        let (fork, child) = project.fork(&id, Some(2), "follow up".into())?;
+        assert_ne!(fork, id);
+        let state = State::from(child.records())?;
+        assert!(!state.applied && !state.done && state.last_check.is_none());
+        assert_eq!(state.spec.parent.as_ref().unwrap().seq, 2);
+        project.publish(&id, Direction::Undo)?;
+        assert!(!project.root.join("a").exists());
+        assert!(!State::from(&project.read(&id, None)?)?.applied);
+        Ok(())
+    }
+}
