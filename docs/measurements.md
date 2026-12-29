@@ -240,6 +240,65 @@ request produced a passing edit. The independent cases passed and undo
 restored the source. The expression still had a redundant
 `.and_then(|c| Some(c))`. The test covered behavior only.
 
+## A historical Flash defect
+
+At `5efc3ec` the edit tool could shrink a file larger than 1 MiB below
+the limit. The tool should reject the original file before loading its
+contents. The regression test from `15cb2c5` failed on the original
+source. We kept that test and its fix outside the model's snapshot.
+
+We used the local 7B model above with a reasoning budget of 256. All runs
+started from the same 42-file tree. They could edit only `src/tools/mod.rs`.
+The visible check ran `rustfmt` to detect syntax and formatting problems.
+We required separate behavioral verification before applying any patch.
+
+| Flash | Selected lines | Requests | Observation |
+| --- | --- | ---: | --- |
+| `f614010` | None | 5 | The first read stopped at line 200. The edit arm starts at 270. Repeated replacements failed to match. |
+| `a17fd4e` | 267–322 | 1 | Model reported a size blocker. A follow-up request with guidance was truncated. |
+| `a17fd4e` | 267–322 | 4 | With a revised task and larger output budget, the target occurred twice. |
+| `99371f9` | 267–322 | 3 | Both locations were shown. The model repeated an ambiguous edit. Three guided requests also failed. |
+| `99371f9` | 270–276 | 7 | Explicit indentation guidance still produced no matching edit. |
+| `857a611` | 267–322 | 6 | A numbered line edit produced invalid Rust. The check failed and recovery stalled. |
+| `857a611` | 273 | 1 | A directed insertion produced a replacement with an extra newline. Flash rejected it. |
+| `857a611` | 273–315 | 1 | Given the reference and destination lines, the model edited another line. The check failed. |
+
+No model-generated proposal passed this exercise. The first two runs
+used a 512-token output cap. Later runs used 1,024. The final two
+one-request trials were explicitly guided. The other runs allowed seven
+requests each. Settings, code, prompts and cache state varied. This
+exercise exposed failure modes and does not isolate the effect of each
+change.
+
+To try the revised task from a checkout with the project history and a
+configured local model, run the following in a disposable environment.
+
+```sh
+cargo build --locked --release
+repo="$(mktemp -d)"
+git archive 5efc3ec | tar -x -C "$repo"
+git -C "$repo" init -q
+git -C "$repo" add .
+./target/release/flash -C "$repo" run --structured --stop-on-pass \
+  --max-requests 7 --max-output-tokens 1024 \
+  --allow-write src/tools/mod.rs --focus src/tools/mod.rs:267-322 \
+  --check 'rustfmt --edition 2024 --check src/tools/mod.rs' \
+  'Fix a bug in the implementation of Tool::Edit in src/tools/mod.rs. It currently checks the resulting size only. Make it check the input size too, before loading the contents, using the same limit and error as Tool::Delete. Exactly 1 MiB must still be accepted. Use edit with the shortest unique old text. Change only the Edit arm.'
+```
+
+### Fixed-action control
+
+A separate loopback fixture supplied the known fix as one `edit_line`
+action before line 273, with lines 270–276 selected. The result passed
+formatting. An offline `verify` child applied only the test hunk from
+`15cb2c5` to a disposable copy and added checks at 1 MiB minus one byte,
+exactly 1 MiB and 1 MiB plus one byte. All 43 library tests, 20 CLI tests
+and the added boundary test passed. The candidate and verification had
+identical tree IDs. After applying the child, the production code matched
+`15cb2c5` byte for byte. Undo restored the original source and left the
+Git index unchanged. The fixture supplied the answer, so this tests the
+runtime only.
+
 ## A checkout with 2,000 files
 
 The [checkout fixture](../examples/checkout.rs) creates 20 directories
