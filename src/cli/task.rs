@@ -23,6 +23,9 @@ pub struct Task {
     /// API base, including /v1 when required
     #[arg(long, env = "FLASH_BASE_URL")]
     base_url: Option<String>,
+    /// Use a JSON Schema action per turn for servers without native tool calls
+    #[arg(long, env = "FLASH_STRUCTURED")]
+    structured: bool,
     /// Maximum model requests, including retries
     #[arg(long, default_value_t = 30)]
     max_requests: usize,
@@ -56,6 +59,7 @@ impl Task {
             OPENAI
         };
         let provider = Config {
+            structured: self.structured,
             base_url: self.base_url.unwrap_or_else(|| default.into()),
             model: self.model,
         };

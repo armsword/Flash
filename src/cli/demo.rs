@@ -34,6 +34,7 @@ pub fn spec(store: &Store) -> Result<Spec> {
         goal: "Fix the missing last page when the item count is not a multiple of the page size."
             .into(),
         provider: Config {
+            structured: false,
             model: "offline demo".into(),
             base_url: String::new(),
         },

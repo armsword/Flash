@@ -403,3 +403,39 @@ fn loopback_text_claims_are_not_repository_evidence() {
     assert_eq!(ask["inspected"], false);
     server.join().unwrap();
 }
+
+#[test]
+fn loopback_structured_mode_honors_the_same_edit_and_check_contract() {
+    let f = Fixture::new();
+    fs::write(f.root.path().join("note"), "before").unwrap();
+    let (url, server) = serve(vec![
+        response(r#"{"read":{"path":"note"}}"#, &[]),
+        response(
+            r#"{"edit":{"path":"note","old":"before","new":"after"}}"#,
+            &[],
+        ),
+        response(r#"{"answer":"changed"}"#, &[]),
+    ]);
+    let run = f.json(&[
+        "run",
+        "fix",
+        "--model",
+        "fixture",
+        "--base-url",
+        &url,
+        "--structured",
+        "--check",
+        "test \"$(cat note)\" = after",
+    ]);
+    assert_eq!(run["status"], "verified");
+    assert_eq!(run["inspected"], true);
+    assert_eq!(run["answer"], "changed");
+    let requests = server.join().unwrap();
+    assert!(
+        requests
+            .iter()
+            .all(|r| r["tools"].is_null() && r["response_format"]["type"] == "json_schema")
+    );
+    assert!(requests[1]["messages"].to_string().contains("before"));
+    assert_eq!(fs::read(f.root.path().join("note")).unwrap(), b"before");
+}

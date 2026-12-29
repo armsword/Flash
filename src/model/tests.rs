@@ -7,6 +7,7 @@ use std::{
 
 fn config(base: &str) -> Config {
     Config {
+        structured: false,
         base_url: base.into(),
         model: "fixture".into(),
     }

@@ -1,5 +1,6 @@
 //! The model boundary is a complete assistant message. Partial text is for
 //! display only. No credentials or network clients are serialized.
+mod structured;
 mod wire;
 use crate::tools::{Call, Policy, definitions};
 use anyhow::{Context, Result, bail, ensure};
@@ -10,6 +11,8 @@ use std::{fmt, time::Duration};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
+    #[serde(default)]
+    pub structured: bool,
     pub base_url: String,
     pub model: String,
 }
@@ -138,8 +141,12 @@ impl Model for Chat {
         policy: Policy,
         delta: &mut dyn FnMut(&str),
     ) -> Result<Response> {
-        let body = json!({"model":self.config.model,"stream":true,
-            "stream_options":{"include_usage":true},"messages":messages,"tools":definitions(policy)});
+        let body = if self.config.structured {
+            structured::request(&self.config.model, messages, policy)?
+        } else {
+            json!({"model":self.config.model,"stream":true,
+            "stream_options":{"include_usage":true},"messages":messages,"tools":definitions(policy)})
+        };
         let mut request = self.client.post(self.url.clone()).json(&body);
         if let Some(token) = &self.key {
             request = request.bearer_auth(token);
@@ -159,6 +166,11 @@ impl Model for Chat {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|s| s.starts_with("text/event-stream"));
         let mut wire = wire::Decoder::default();
+        let delta: &mut dyn FnMut(&str) = if self.config.structured {
+            &mut |_| {}
+        } else {
+            delta
+        };
         let mut total = 0;
         let mut json = vec![];
         while let Some(chunk) = reply.chunk().await.map_err(network)? {
@@ -176,7 +188,12 @@ impl Model for Chat {
         if !is_stream {
             wire.json(&json, delta)?;
         }
-        wire.finish(is_stream)
+        let response = wire.finish(is_stream)?;
+        if self.config.structured {
+            structured::decode(response, policy)
+        } else {
+            Ok(response)
+        }
     }
 }
 

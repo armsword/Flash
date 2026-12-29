@@ -365,6 +365,7 @@ pub(super) fn fixture() -> Spec {
         goal: "Repair the example".into(),
         mode: Mode::Propose,
         provider: Config {
+            structured: false,
             model: "unit".into(),
             base_url: "http://127.0.0.1".into(),
         },
