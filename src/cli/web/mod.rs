@@ -26,6 +26,7 @@ struct Site {
 struct Selection {
     id: Option<String>,
     at: Option<usize>,
+    from: Option<usize>,
     tab: Option<String>,
     patch: Option<bool>,
 }
@@ -67,7 +68,7 @@ fn render(project: &Project, query: Selection) -> Result<Response> {
         return Ok(Html(page::empty(&project_name).into_string()).into_response());
     }
     let id = query.id.as_deref().unwrap_or(&ids[0]);
-    let review = project.review(id, query.at)?;
+    let review = project.compare(id, query.from, query.at)?;
     if query.patch == Some(true) {
         ensure!(!review.files.is_empty(), "no changes");
         let patch = review
@@ -75,10 +76,14 @@ fn render(project: &Project, query: Selection) -> Result<Response> {
             .into_iter()
             .map(|f| f.patch)
             .collect::<String>();
+        let range = query
+            .from
+            .map(|n| format!("-{n}-{}", review.run.seq))
+            .unwrap_or_default();
         return Ok((
             [(
                 "content-disposition",
-                format!("attachment; filename=flash-{id}.patch"),
+                format!("attachment; filename=flash-{id}{range}.patch"),
             )],
             patch,
         )
@@ -101,6 +106,7 @@ fn render(project: &Project, query: Selection) -> Result<Response> {
             latest.as_ref(),
             &summaries,
             query.tab.as_deref(),
+            query.from,
         )
         .into_string(),
     )

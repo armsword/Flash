@@ -67,6 +67,16 @@ fn url(id: &str, at: Option<usize>, tab: &str) -> String {
     link
 }
 
+fn range_url(id: &str, at: Option<usize>, tab: &str, from: Option<usize>) -> String {
+    let mut link = url(id, at, tab);
+    if let Some(from) = from
+        && at.is_none_or(|end| end >= from)
+    {
+        link.push_str(&format!("&from={from}"));
+    }
+    link
+}
+
 fn tag(status: &str) -> Markup {
     let (text, style) = match status {
         "verified" => ("Verified", "pass"),
@@ -98,6 +108,7 @@ pub(super) fn view(
     latest: Option<&Review>,
     runs: &[Summary],
     tab: Option<&str>,
+    from: Option<usize>,
 ) -> Markup {
     let s = &review.run;
     let history = latest.unwrap_or(review);
@@ -112,7 +123,7 @@ pub(super) fn view(
         Some("history") => "history",
         _ => "changes",
     };
-    let link = |tab| url(&s.id, at, tab);
+    let link = |tab| range_url(&s.id, at, tab, from);
     shell(
         project,
         runs,
@@ -133,8 +144,19 @@ pub(super) fn view(
                     }@else{p.answer{(answer)}}
                 }
                 @if let Some(reason)=&s.paused{p.problem{(reason)}}
-                @if at.is_some(){
-                    div.past{"Viewing event " (s.seq) " of " (history.run.seq) a href=(url(&s.id,None,tab)){"Back to latest →"}}
+                @if let Some(start)=from{
+                    div.past {
+                        span{"Comparing #" (start) " → #" (s.seq)}
+                        a href=(url(&s.id,at,"changes")){"View full patch"}
+                    }
+                } @else if at.is_some(){
+                    div.past{
+                        span{"Viewing event " (s.seq) " of " (history.run.seq)}
+                        @if s.seq<history.run.seq && s.tree!=history.run.tree{
+                            a href=(range_url(&s.id,None,"changes",at)){"Compare with latest"}
+                        }
+                        a href=(url(&s.id,None,tab)){"Back to latest →"}
+                    }
                 }
             }
             div.layout{
@@ -170,10 +192,10 @@ pub(super) fn view(
                     div.rail{
                         @for step in &history.steps {
                             @if matches!(step.kind.as_str(),"start"|"edit"|"create"|"delete"|"check") {
-                                (revision(&s.id,step,at))
+                                (revision(&s.id,step,at,from))
                             }
                         }
-                        a.point.active[at.is_none()] href=(url(&s.id,None,"changes")){span{"Latest"} small{(&history.run.tree[..8])}}
+                        a.point.active[at.is_none()] href=(range_url(&s.id,None,"changes",from)){span{"Latest"} small{(&history.run.tree[..8])}}
                     }
                     div.facts{
                         h2{"Run details"}
@@ -200,7 +222,7 @@ pub(super) fn view(
                             p.item.done[line.starts_with("[x]")]{(line.trim_start_matches("[x] ").trim_start_matches("[ ] "))}
                         }
                     }
-                    @if matches!(s.mode,Mode::Propose|Mode::Verify) && s.base!=s.tree && at.is_none() && matches!(s.status,"verified"|"unverified"|"applied"){
+                    @if matches!(s.mode,Mode::Propose|Mode::Verify) && s.base!=s.tree && at.is_none() && from.is_none() && matches!(s.status,"verified"|"unverified"|"applied"){
                         h2{"In your terminal"}
                         code.command{ "flash " @if s.status=="applied"{"undo "}@else{"apply "} (s.id)}
                     }
@@ -210,7 +232,7 @@ pub(super) fn view(
     )
 }
 
-fn revision(id: &str, step: &Step, at: Option<usize>) -> Markup {
+fn revision(id: &str, step: &Step, at: Option<usize>, from: Option<usize>) -> Markup {
     let label = match step.kind.as_str() {
         "start" => "Starting point".to_owned(),
         "check" => {
@@ -225,7 +247,7 @@ fn revision(id: &str, step: &Step, at: Option<usize>) -> Markup {
         _ => format!("Delete {}", step.title),
     };
     html! {
-        a.point.active[at==Some(step.seq)].pass[step.ok==Some(true) && step.kind=="check"].fail[step.ok==Some(false)] href=(url(id,Some(step.seq),"changes")){
+        a.point.active[at==Some(step.seq)].pass[step.ok==Some(true) && step.kind=="check"].fail[step.ok==Some(false)] href=(range_url(id,Some(step.seq),"changes",from)){
             span{(label)} small{"#" (step.seq)}
         }
     }

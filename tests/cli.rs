@@ -363,6 +363,41 @@ async fn loopback_review_is_private_read_only_and_replays_a_revision() {
         .await
         .unwrap();
     assert!(old.contains("No file changes") && !old.contains("items.div_ceil"));
+    assert!(old.contains("Compare with latest") && old.contains("from=7"));
+    let between = client
+        .get(format!("{url}?from=7&at=11"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(between.contains("Comparing #7 → #11") && between.contains("View full patch"));
+    assert!(between.contains("from=7&amp;patch=true"));
+    let download = client
+        .get(format!("{url}?from=7&at=11&patch=true"))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        download.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .ends_with("-7-11.patch")
+    );
+    assert_eq!(
+        &download.bytes().await.unwrap()[..],
+        fixture.run(&["diff", "--from", "7", "--at", "11"]).stdout
+    );
+    assert_eq!(
+        client
+            .get(format!("{url}?from=11&at=7"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
     let patch = client
         .get(format!("{url}?patch=true"))
         .send()
