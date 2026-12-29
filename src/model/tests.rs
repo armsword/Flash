@@ -9,6 +9,7 @@ fn config(base: &str) -> Config {
     Config {
         structured: false,
         max_output_tokens: None,
+        request_timeout: crate::model::default_request_timeout(),
         base_url: base.into(),
         model: "fixture".into(),
     }

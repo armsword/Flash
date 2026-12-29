@@ -408,6 +408,7 @@ pub(super) fn fixture() -> Spec {
         provider: Config {
             structured: false,
             max_output_tokens: None,
+            request_timeout: crate::model::default_request_timeout(),
             model: "unit".into(),
             base_url: "http://127.0.0.1".into(),
         },

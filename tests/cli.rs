@@ -858,3 +858,73 @@ fn loopback_write_paths_protect_the_test_while_allowing_a_fix() {
     assert_eq!(fs::read_to_string(root.join("test.sh")).unwrap(), test);
     assert_eq!(fs::read_to_string(root.join("src/number")).unwrap(), "2");
 }
+
+#[test]
+fn loopback_stream_deadline_pauses_without_repeating_a_slow_generation() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
+    let f = Fixture::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(&socket);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert!(reader.read_line(&mut headers).unwrap() > 0);
+        }
+        let size = headers
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        reader.read_exact(&mut vec![0; size]).unwrap();
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        socket
+            .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"unfinished\"}}]}\n\n")
+            .unwrap();
+        for _ in 0..15 {
+            thread::sleep(Duration::from_millis(100));
+            if socket.write_all(b": heartbeat\n\n").is_err() {
+                break;
+            }
+        }
+    });
+    let out = f
+        .flash()
+        .args([
+            "run",
+            "repair",
+            "--model",
+            "test",
+            "--base-url",
+            &url,
+            "--request-timeout",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let run: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(run["requests"], 1);
+    assert_eq!(run["tools"], 0);
+    assert_eq!(run["status"], "paused");
+    assert!(
+        run["paused"]
+            .as_str()
+            .unwrap()
+            .contains("timed out after 1s")
+    );
+    assert!(!f.json(&["show"]).to_string().contains("unfinished"));
+}

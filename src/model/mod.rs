@@ -15,8 +15,14 @@ pub struct Config {
     pub structured: bool,
     #[serde(default)]
     pub max_output_tokens: Option<std::num::NonZeroU32>,
+    #[serde(default = "default_request_timeout")]
+    pub request_timeout: u64,
     pub base_url: String,
     pub model: String,
+}
+
+pub const fn default_request_timeout() -> u64 {
+    300
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -107,6 +113,10 @@ impl Config {
 
     pub fn endpoint(&self) -> Result<Url> {
         ensure!(!self.model.trim().is_empty(), "model is required");
+        ensure!(
+            (1..=3600).contains(&self.request_timeout),
+            "request timeout must be 1..3600 seconds"
+        );
         let mut url = Url::parse(&self.base_url).context("invalid model base URL")?;
         ensure!(
             url.username().is_empty()
@@ -135,7 +145,6 @@ impl Chat {
         let client = Client::builder()
             .redirect(redirect::Policy::none())
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(300))
             .retry(reqwest::retry::never())
             .build()?;
         Ok(Self {
@@ -148,7 +157,9 @@ impl Chat {
 }
 
 fn network(err: reqwest::Error) -> anyhow::Error {
-    if err.is_timeout() || err.is_connect() || err.is_body() || err.is_request() {
+    if err.is_timeout() {
+        anyhow::anyhow!("model connection timed out")
+    } else if err.is_connect() || err.is_body() || err.is_request() {
         Transient(format!("model connection failed: {}", err.without_url())).into()
     } else {
         err.without_url().into()
@@ -158,6 +169,25 @@ fn network(err: reqwest::Error) -> anyhow::Error {
 impl Model for Chat {
     async fn complete(
         &mut self,
+        messages: &[Value],
+        policy: Policy,
+        delta: &mut dyn FnMut(&str),
+    ) -> Result<Response> {
+        // Bound the entire turn, including an SSE stream that keeps producing
+        // data. Repeating a long generation can spend the same budget again.
+        let seconds = self.config.request_timeout;
+        tokio::time::timeout(
+            Duration::from_secs(seconds),
+            self.generate(messages, policy, delta),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("model request timed out after {seconds}s; resume to retry"))?
+    }
+}
+
+impl Chat {
+    async fn generate(
+        &self,
         messages: &[Value],
         policy: Policy,
         delta: &mut dyn FnMut(&str),

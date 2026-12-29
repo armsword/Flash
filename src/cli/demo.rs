@@ -36,6 +36,7 @@ pub fn spec(store: &Store) -> Result<Spec> {
         provider: Config {
             structured: false,
             max_output_tokens: None,
+            request_timeout: flash::model::default_request_timeout(),
             model: "offline demo".into(),
             base_url: String::new(),
         },

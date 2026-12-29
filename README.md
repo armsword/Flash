@@ -121,6 +121,8 @@ on a third version.
   limit each response. Flash discards truncated calls. The [OpenAI endpoint](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
   uses `max_completion_tokens`. [DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/)
   and other compatible servers receive `max_tokens`.
+- `--request-timeout` defaults to 300 seconds for a complete model response.
+  On expiry, Flash pauses before retrying. Use `resume` to try again.
 - `--check-timeout` defaults to 120 seconds. Ctrl+C cancels the active
   operation. If a check started without a recorded result, inspect side
   effects first. Only `flash resume ID --retry-check` repeats that pending check.

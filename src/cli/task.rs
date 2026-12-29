@@ -33,6 +33,9 @@ pub struct Task {
     /// Maximum model requests, including retries
     #[arg(long, default_value_t = 30)]
     max_requests: usize,
+    /// Pause if a model response takes longer than this many seconds
+    #[arg(long, default_value_t = flash::model::default_request_timeout())]
+    request_timeout: u64,
     /// Ask the provider to cap generated tokens per response
     #[arg(long, env = "FLASH_MAX_OUTPUT_TOKENS")]
     max_output_tokens: Option<std::num::NonZeroU32>,
@@ -70,6 +73,7 @@ impl Task {
         let provider = Config {
             structured: self.structured,
             max_output_tokens: self.max_output_tokens,
+            request_timeout: self.request_timeout,
             base_url: self.base_url.unwrap_or_else(|| default.into()),
             model: self.model,
         };
