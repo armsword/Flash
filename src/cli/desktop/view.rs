@@ -92,7 +92,14 @@ pub(super) fn page() -> String {
                         (control("collapse","panel","展开侧栏  ⌘B"))
                         #top {}
                         #change {}
-                        (control("theme","sun","切换外观"))
+                        label.appearance.bare title="外观" {
+                            (icon("sun"))
+                            select #theme aria-label="外观" {
+                                option value="system" {"跟随系统"}
+                                option value="light" {"浅色"}
+                                option value="dark" {"深色"}
+                            }
+                        }
                     }
                     .workspace {
                     section #scroll {
@@ -548,6 +555,7 @@ impl Desktop {
                 "transcript":rows.into_string(), "modal":self.sheet().into_string(),
                 "suggestions":suggestions.into_string(), "notice":notice.into_string(),
             },
+            "appearance":self.library.appearance,
             "models":self.discovered,
             "example":self.example.is_some(),
             "project":self.library.project.is_some(), "connected":self.profile.is_some(), "empty":self.messages.is_empty(),

@@ -122,6 +122,11 @@
     } else {
       clearFiles();
       project = data.project;
+      if (generation === undefined) {
+        $("theme").value = data.appearance.theme;
+        document.body.dataset.theme = data.appearance.theme;
+        document.body.classList.toggle("collapsed", data.appearance.collapsed);
+      }
       const fresh = generation !== data.generation;
       const changed = connected !== data.connected;
       const modal = data.parts.modal !== parts.get("modal");
@@ -197,6 +202,18 @@
     setTimeout(() => { delete button.dataset.feedback; }, 1500);
   }
 
+  function saveAppearance() {
+    const theme = $("theme").value;
+    document.body.dataset.theme = theme;
+    post("appearance", { theme, collapsed: document.body.classList.contains("collapsed") });
+    resize();
+  }
+
+  function toggleSidebar() {
+    document.body.classList.toggle("collapsed");
+    saveAppearance();
+  }
+
   function click(e) {
     if (!e.target.closest("#picker, #prompt")) clearFiles();
     const button = e.target.closest("button[data-do]");
@@ -216,14 +233,8 @@
         focus();
         return lookup();
       }
-      case "collapse": return document.body.classList.toggle("collapsed");
+      case "collapse": return toggleSidebar();
       case "focus": return focus();
-      case "theme": {
-        const dark = document.body.dataset.theme === "dark" ||
-          (!document.body.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-        document.body.dataset.theme = dark ? "light" : "dark";
-        return;
-      }
       case "fill":
         $("prompt").value = button.textContent;
         resize();
@@ -278,7 +289,7 @@
       }
     } else if (e.metaKey && e.key.toLowerCase() === "b") {
       e.preventDefault();
-      document.body.classList.toggle("collapsed");
+      if (!$("modal").firstChild) toggleSidebar();
     } else if (e.target === $("prompt") && e.key === "Enter" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
       send();
@@ -291,6 +302,7 @@
     const sync = () => document.body.classList.toggle("system-dark", dark.matches);
     dark.addEventListener("change", sync);
     sync();
+    $("theme").addEventListener("change", saveAppearance);
     document.addEventListener("click", click);
     document.addEventListener("keydown", key);
     document.addEventListener("compositionstart", () => { composing = true; });
@@ -299,7 +311,7 @@
       if (e.target === $("prompt")) lookup();
     });
     document.addEventListener("mousedown", e => {
-      if (e.button === 0 && e.target.closest("[data-drag]") && !e.target.closest("button")) post("drag");
+      if (e.button === 0 && e.target.closest("[data-drag]") && !e.target.closest("button, select, label")) post("drag");
     });
     for (const name of ["dragover", "drop"]) {
       document.addEventListener(name, e => e.preventDefault());

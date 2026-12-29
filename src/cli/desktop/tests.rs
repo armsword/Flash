@@ -129,6 +129,34 @@ fn repository() -> Result<tempfile::TempDir> {
 }
 
 #[test]
+fn appearance_survives_restart_without_overwriting_another_windows_project() -> Result<()> {
+    let home = tempdir()?;
+    let mut first = Desktop::new(home.path().into());
+    first.startup(None)?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&first.frame())?["appearance"]["theme"],
+        "system"
+    );
+    let repo = repository()?;
+    let mut second = Desktop::new(home.path().into());
+    second.open(Some(repo.path()))?;
+    let action = r#"{"action":"appearance","value":{"theme":"dark","collapsed":true}}"#;
+    let Request::Appearance(settings) = serde_json::from_str(action)? else {
+        unreachable!()
+    };
+    first.appearance(settings)?;
+    let mut next = Desktop::new(home.path().into());
+    next.startup(None)?;
+    assert_eq!(next.project()?.root, repo.path().canonicalize()?);
+    assert_eq!(
+        serde_json::from_str::<Value>(&next.frame())?["appearance"],
+        json!({"theme":"dark","collapsed":true})
+    );
+    assert!(serde_json::from_str::<Request>(&action.replace("dark", "unknown")).is_err());
+    Ok(())
+}
+
+#[test]
 fn project_history_opens_offline_without_sending_data_or_resuming() -> Result<()> {
     let home = tempdir()?;
     let repo = repository()?;

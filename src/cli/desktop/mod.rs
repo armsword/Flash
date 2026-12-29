@@ -27,6 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 enum Request {
     Ready,
     Drag,
+    Appearance(library::Appearance),
     New,
     Temporary,
     Demo,
@@ -204,6 +205,12 @@ impl Desktop {
         self.profile = Some(profile);
         self.sheet = None;
         Ok(())
+    }
+
+    fn appearance(&mut self, settings: library::Appearance) -> Result<()> {
+        self.library
+            .remember_appearance(&self.home, settings)
+            .context("无法保存外观设置")
     }
 
     fn request(&mut self, action: Request) -> Result<Option<Work>> {
@@ -407,6 +414,12 @@ impl Desktop {
                 Some(update) = updates.recv() => self.update(update, send),
                 event = events.recv(), if !quit => {
                     match event {
+                        Some(Request::Appearance(settings)) => {
+                            if let Err(err) = self.appearance(settings) {
+                                self.error = Some(format!("{err:#}"));
+                            }
+                            continue;
+                        }
                         Some(Request::Stop) => {}
                         Some(Request::Quit) | None => quit = true,
                         _ => continue,
@@ -450,6 +463,13 @@ async fn controller(
     while let Some(event) = events.recv().await {
         if matches!(event, Request::Quit) {
             break;
+        }
+        if let Request::Appearance(settings) = event {
+            if let Err(err) = app.appearance(settings) {
+                app.error = Some(format!("{err:#}"));
+                send(app.frame());
+            }
+            continue;
         }
         if let Request::Files { query, ticket } = event {
             if let Some(project) = &app.library.project {

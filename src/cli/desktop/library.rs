@@ -16,9 +16,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub(super) struct Appearance {
+    pub theme: Theme,
+    pub collapsed: bool,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Library {
+    pub appearance: Appearance,
     pub recent: Vec<PathBuf>,
     active: bool,
     #[serde(skip)]
@@ -83,6 +99,15 @@ impl Library {
         let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         serde_json::to_writer(file.as_file_mut(), self)?;
         file.persist(path)?;
+        Ok(())
+    }
+
+    pub fn remember_appearance(&mut self, home: &Path, settings: Appearance) -> Result<()> {
+        // Another window may have opened a different project since startup.
+        let mut current = Self::load(home)?;
+        current.appearance = settings;
+        current.save(home)?;
+        self.appearance = settings;
         Ok(())
     }
 
