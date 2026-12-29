@@ -107,3 +107,16 @@ pub fn client(config: &Config) -> Result<Chat> {
     );
     Chat::new(config.clone(), key)
 }
+
+/// No HTTP client or credentials are initialized for offline verification.
+pub struct VerifyOnly;
+impl flash::model::Model for VerifyOnly {
+    async fn complete(
+        &mut self,
+        _: &[serde_json::Value],
+        _: flash::tools::Policy,
+        _: &mut dyn FnMut(&str),
+    ) -> Result<flash::model::Response> {
+        anyhow::bail!("model requests are disabled during offline verification")
+    }
+}

@@ -439,3 +439,58 @@ fn loopback_structured_mode_honors_the_same_edit_and_check_contract() {
     assert!(requests[1]["messages"].to_string().contains("before"));
     assert_eq!(fs::read(f.root.path().join("note")).unwrap(), b"before");
 }
+
+#[test]
+fn loopback_verify_works_after_the_provider_is_gone() {
+    use serde_json::json;
+    let f = Fixture::new();
+    let (url, server) = serve(vec![response(
+        "",
+        &[("add", "create", json!({"path":"feature","content":"ready"}))],
+    )]);
+    let paused = f
+        .flash()
+        .args([
+            "run",
+            "create",
+            "--model",
+            "fixture",
+            "--base-url",
+            &url,
+            "--check",
+            "test -s feature",
+            "--max-requests",
+            "1",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(paused.status.code(), Some(2));
+    server.join().unwrap();
+    let original: Value = serde_json::from_slice(&paused.stdout).unwrap();
+    let id = original["id"].as_str().unwrap();
+    let failed = f
+        .flash()
+        .args(["verify", id, "--at", "1", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(2));
+    let failure: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(failure["passed"], false);
+    assert!(
+        !f.flash()
+            .args(["apply", failure["id"].as_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let verified = f.json(&["verify", id, "--at", "4"]);
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["requests"], 0);
+    assert_eq!(verified["parent"]["seq"], 4);
+    assert_eq!(verified["tree"], original["tree"]);
+    assert_eq!(f.json(&["show", id])["run"], original);
+    f.run(&["apply", verified["id"].as_str().unwrap()]);
+    assert_eq!(fs::read(f.root.path().join("feature")).unwrap(), b"ready");
+}

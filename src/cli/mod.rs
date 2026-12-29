@@ -74,6 +74,16 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
+    /// Check a saved revision offline and record an independent verdict
+    Verify {
+        id: String,
+        /// Select a historical event, including one from a paused run
+        #[arg(long)]
+        at: Option<usize>,
+        /// Override the original shell command (runs with your OS privileges)
+        #[arg(long)]
+        check: Option<String>,
+    },
     /// List runs for this checkout, most recently updated first
     Runs,
     /// Inspect a run and its tool output
@@ -194,6 +204,11 @@ pub async fn run() -> Result<u8> {
             let (id, log) = project.create(demo::spec(&project.store)?)?;
             return execute(&project, id, log, demo::Demo, cli.json).await;
         }
+        Command::Verify { id, at, check } => {
+            let id = project.resolve(Some(&id))?;
+            let (next, log) = project.verification(&id, at, check)?;
+            return execute(&project, next, log, task::VerifyOnly, cli.json).await;
+        }
         Command::Resume {
             id,
             extra_requests,
@@ -202,7 +217,8 @@ pub async fn run() -> Result<u8> {
             let id = project.resolve(Some(&id))?;
             let mut log = project.writer(&id)?;
             let spec = State::from(log.records())?.spec;
-            let chat = if spec.mode == Mode::Demo {
+            let verify = spec.mode == Mode::Verify;
+            let chat = if spec.mode == Mode::Demo || verify {
                 None
             } else {
                 Some(task::client(&spec.provider)?)
@@ -215,6 +231,7 @@ pub async fn run() -> Result<u8> {
             .resume(extra_requests, retry_check)?;
             return match chat {
                 Some(model) => execute(&project, id, log, model, cli.json).await,
+                None if verify => execute(&project, id, log, task::VerifyOnly, cli.json).await,
                 None => execute(&project, id, log, demo::Demo, cli.json).await,
             };
         }

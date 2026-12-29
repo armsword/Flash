@@ -20,6 +20,7 @@ pub type Item = Record<Event>;
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Ask,
+    Verify,
     Propose,
     Demo,
 }
@@ -75,6 +76,9 @@ impl Spec {
                 self.mode != Mode::Ask && !command.trim().is_empty() && command.len() <= 4096,
                 "invalid check"
             );
+        }
+        if self.mode == Mode::Verify {
+            ensure!(self.check.is_some(), "verification needs a check command");
         }
         if self.mode != Mode::Demo {
             self.provider.endpoint()?;
@@ -306,6 +310,15 @@ impl<'a> State<'a> {
     pub fn next(&self) -> Action<'a> {
         if self.uncertain {
             return Action::Pause("check outcome unknown; inspect before retrying");
+        }
+        if self.spec.mode == Mode::Verify {
+            return match self.last_check {
+                Some(check) if check.passed() => Action::Finish,
+                Some(_) => {
+                    Action::Pause("verification failed; fork to repair, or verify another revision")
+                }
+                None => Action::Verify,
+            };
         }
         if let Some(reply) = self.reply {
             if let Some(call) = reply.calls.get(self.answered) {

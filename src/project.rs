@@ -131,7 +131,39 @@ impl Project {
         );
         let mut spec = state.spec.clone();
         spec.start = state.tree.to_owned();
+        if spec.mode == Mode::Verify {
+            spec.mode = Mode::Propose;
+        }
         spec.goal = goal;
+        spec.parent = Some(Parent {
+            id: id.into(),
+            seq: items.len(),
+        });
+        self.create(spec)
+    }
+
+    /// Recheck a historical proposal without asking a model or changing the
+    /// original run. Failed verification never grants publication rights.
+    pub fn verification(
+        &self,
+        id: &str,
+        at: Option<usize>,
+        command: Option<String>,
+    ) -> Result<(String, Log)> {
+        let items = self.read(id, at)?;
+        let state = State::from(&items)?;
+        ensure!(
+            matches!(state.spec.mode, Mode::Propose | Mode::Verify),
+            "select a coding proposal"
+        );
+        ensure!(
+            !state.uncertain,
+            "check outcome is unknown; inspect the run before retrying"
+        );
+        let mut spec = state.spec.clone();
+        spec.mode = Mode::Verify;
+        spec.start = state.tree.into();
+        spec.check = command.or(spec.check);
         spec.parent = Some(Parent {
             id: id.into(),
             seq: items.len(),
@@ -143,7 +175,7 @@ impl Project {
         let mut log = self.writer(id)?;
         let state = State::from(log.records())?;
         ensure!(
-            state.spec.mode == Mode::Propose && state.done,
+            matches!(state.spec.mode, Mode::Propose | Mode::Verify) && state.done,
             "only complete coding proposals can be applied"
         );
         ensure!(state.spec.base != state.tree, "proposal has no changes");

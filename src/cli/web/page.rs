@@ -87,6 +87,7 @@ fn kind(s: &Summary) -> &'static str {
     match s.mode {
         Mode::Demo => "Offline demo",
         Mode::Ask => "Question",
+        Mode::Verify => "Verification",
         Mode::Propose => "Proposal",
     }
 }
@@ -195,7 +196,7 @@ pub(super) fn view(
                             p.item.done[line.starts_with("[x]")]{(line.trim_start_matches("[x] ").trim_start_matches("[ ] "))}
                         }
                     }
-                    @if s.mode==Mode::Propose && s.base!=s.tree && at.is_none() && s.answer.is_some(){
+                    @if matches!(s.mode,Mode::Propose|Mode::Verify) && s.base!=s.tree && at.is_none() && matches!(s.status,"verified"|"unverified"|"applied"){
                         h2{"In your terminal"}
                         code.command{ "flash " @if s.status=="applied"{"undo "}@else{"apply "} (s.id)}
                     }

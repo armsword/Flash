@@ -45,7 +45,11 @@ impl Summary {
             id: id.to_owned(),
             mode: spec.mode,
             goal: spec.goal.clone(),
-            model: spec.provider.model.clone(),
+            model: if spec.mode == Mode::Verify {
+                "offline".into()
+            } else {
+                spec.provider.model.clone()
+            },
             status: state.status(),
             parent: spec.parent.clone(),
             seq: items.len(),
