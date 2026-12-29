@@ -57,7 +57,7 @@ pub struct Progress {
     pub json: bool,
     /// Stream task events to stderr as JSON Lines
     #[arg(long, global = true)]
-    events: bool,
+    pub(super) events: bool,
 }
 
 impl Progress {

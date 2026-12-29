@@ -105,6 +105,70 @@ impl Editor {
         }
     }
 
+    /// Wrap on cell boundaries, keeping a trailing empty row for a cursor
+    /// exactly on the right margin. Consecutive newlines are significant.
+    pub fn layout(&self, width: u16) -> (Vec<&str>, usize, u16) {
+        let mut lines = Vec::new();
+        let mut start = 0;
+        let mut x = 0;
+        let mut cursor = (0, 0);
+        let limit = usize::from(width.max(1));
+        for (i, g) in self.value.grapheme_indices(true) {
+            let cells = g.width();
+            if g != "\n" && x + cells > limit {
+                lines.push(&self.value[start..i]);
+                start = i;
+                x = 0;
+            }
+            if i == self.pos {
+                cursor = (lines.len(), x as u16);
+            }
+            if g == "\n" {
+                lines.push(&self.value[start..i]);
+                start = i + 1;
+                x = 0;
+            } else {
+                x += cells;
+            }
+        }
+        if self.pos == self.value.len() {
+            if x == limit {
+                lines.push(&self.value[start..]);
+                start = self.pos;
+                x = 0;
+            }
+            cursor = (lines.len(), x as u16);
+        }
+        lines.push(&self.value[start..]);
+        (lines, cursor.0, cursor.1)
+    }
+
+    pub fn vertical(&mut self, down: bool, width: u16) -> bool {
+        let (lines, row, x) = self.layout(width);
+        let next = if down { row + 1 } else { row.wrapping_sub(1) };
+        let Some(text) = lines.get(next) else {
+            return false;
+        };
+        let mut pos = text.as_ptr() as usize - self.value.as_ptr() as usize;
+        let mut used = 0;
+        for grapheme in text.graphemes(true) {
+            used += grapheme.width();
+            if used > x as usize {
+                break;
+            }
+            pos += grapheme.len();
+        }
+        // A soft-wrap boundary belongs to the next line.
+        if !down
+            && pos == lines[row].as_ptr() as usize - self.value.as_ptr() as usize
+            && !text.is_empty()
+        {
+            pos -= text.graphemes(true).next_back().unwrap().len();
+        }
+        self.pos = pos;
+        true
+    }
+
     pub fn field(&self, width: u16, mask: bool) -> (String, u16) {
         let show = |s: &str| {
             if mask {
@@ -133,6 +197,21 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrap_and_navigate_multiline_drafts() {
+        let mut e = Editor::new("a中文\n\nABCD");
+        assert_eq!(e.layout(4), (vec!["a中", "文", "", "ABCD", ""], 4, 0));
+        assert!(e.vertical(false, 4));
+        e.insert("b");
+        assert_eq!(e.text(), "a中文\n\nbABCD");
+        assert!(e.vertical(false, 4));
+        e.insert("c");
+        assert_eq!(e.text(), "a中文\nc\nbABCD");
+        e.key(KeyEvent::new(K::Home, M::NONE));
+        assert!(e.vertical(true, 4));
+        assert_eq!(e.layout(4).1, 1);
+    }
+
     #[test]
     fn cursor_obeys_unicode_clusters_and_mask_never_leaks() {
         let mut e = Editor::new("前👩‍💻a\u{301}中");

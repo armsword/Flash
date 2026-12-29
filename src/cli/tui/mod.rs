@@ -1,11 +1,22 @@
+mod app;
 mod editor;
 mod screen;
 mod setup;
 mod style;
+mod transcript;
+mod view;
+mod worker;
 
 use anyhow::Result;
 use flash::profile::Profile;
 use std::path::Path;
+
+pub async fn start(dir: &Path, home: std::path::PathBuf) -> Result<u8> {
+    let mut app = app::App::new(dir, home)?;
+    let mut screen = screen::Screen::open()?;
+    app.interact(&mut screen).await?;
+    Ok(0)
+}
 
 pub async fn setup(home: &Path) -> Result<u8> {
     let mut screen = screen::Screen::open()?;

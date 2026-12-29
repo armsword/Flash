@@ -1,0 +1,492 @@
+use super::{
+    editor::Editor,
+    screen::Screen,
+    setup,
+    worker::{Job, Message, NewTurn, Outcome, Update},
+};
+use anyhow::{Context, Result, bail, ensure};
+use crossterm::event::{Event, KeyCode as K, KeyModifiers as M};
+use flash::{
+    profile::Profile,
+    project::Project,
+    review::Summary,
+    run::{Dialogue, Mode},
+};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, oneshot};
+
+pub struct Busy {
+    pub label: String,
+    pub start: Instant,
+    pub partial: String,
+}
+
+pub struct App {
+    pub project: Option<Project>,
+    pub profile: Option<Profile>,
+    pub mode: Mode,
+    pub editor: Editor,
+    pub rows: Vec<Message>,
+    pub busy: Option<Busy>,
+    pub scroll: usize,
+    pub hint: String,
+    pub history: Dialogue,
+    pub draft: Option<String>,
+    pub latest: Option<String>,
+    pub choice: usize,
+    pub input_width: u16,
+    pub page: usize,
+    previous: Vec<String>,
+    recall: Option<usize>,
+    saved_input: String,
+    quit: Option<Instant>,
+    home: PathBuf,
+}
+
+pub const COMMANDS: &[(&str, &str)] = &[
+    ("/model", "配置模型和密钥"),
+    ("/new", "开始新对话，历史任务保留"),
+    ("/mode", "切换编程和只读模式"),
+    ("/open", "打开 Git 项目"),
+    ("/demo", "离线体验一次修复"),
+    ("/help", "查看操作说明"),
+    ("/exit", "退出 Flash"),
+];
+
+enum Intent {
+    Wait,
+    Send(String),
+    Quit,
+    Stop,
+}
+
+impl App {
+    pub fn new(dir: &Path, home: PathBuf) -> Result<Self> {
+        let path = dir.canonicalize().context("找不到启动目录")?;
+        let project = if path.ancestors().any(|p| p.join(".git").exists()) {
+            Some(Project::open(&path, &home)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            project,
+            home,
+            profile: None,
+            mode: Mode::Propose,
+            editor: Editor::default(),
+            rows: vec![],
+            busy: None,
+            scroll: 0,
+            hint: String::new(),
+            history: Dialogue::default(),
+            draft: None,
+            latest: None,
+            choice: 0,
+            input_width: 72,
+            page: 10,
+            previous: vec![],
+            recall: None,
+            saved_input: String::new(),
+            quit: None,
+        })
+    }
+
+    fn reset(&mut self) {
+        self.history = Dialogue::default();
+        self.draft = None;
+        self.latest = None;
+        self.rows.clear();
+        self.previous.clear();
+        self.recall = None;
+        self.saved_input.clear();
+        self.hint.clear();
+        self.scroll = 0;
+    }
+
+    pub fn menu(&self) -> Vec<(&'static str, &'static str)> {
+        let query = self.editor.text();
+        if self.busy.is_some() || !query.starts_with('/') || query.contains(char::is_whitespace) {
+            return vec![];
+        }
+        COMMANDS
+            .iter()
+            .copied()
+            .filter(|(cmd, _)| cmd.starts_with(query))
+            .collect()
+    }
+
+    fn toggle(&mut self) {
+        if self.project.is_none() {
+            self.hint = "先用 /open 路径 打开 Git 项目".into();
+            return;
+        }
+        self.mode = if self.mode == Mode::Ask {
+            Mode::Propose
+        } else {
+            Mode::Ask
+        };
+        self.hint = if self.mode == Mode::Ask {
+            "只读 · 仅允许查看项目"
+        } else {
+            "编程 · 编辑在独立快照中进行"
+        }
+        .into();
+    }
+
+    fn history_key(&mut self, down: bool) {
+        if self.recall.is_none() && self.editor.vertical(down, self.input_width) {
+            return;
+        }
+        if self.previous.is_empty() {
+            return;
+        }
+        match (self.recall, down) {
+            (None, false) => {
+                self.saved_input = self.editor.text().to_owned();
+                self.recall = Some(self.previous.len() - 1);
+            }
+            (Some(i), false) => self.recall = Some(i.saturating_sub(1)),
+            (Some(i), true) => self.recall = (i + 1 < self.previous.len()).then_some(i + 1),
+            (None, true) => return,
+        }
+        self.editor = Editor::new(self.recall.map_or(&self.saved_input, |i| &self.previous[i]));
+    }
+
+    fn type_text(&mut self, text: &str) {
+        if self.editor.text().len() + text.len() > 16384 {
+            self.hint = "消息超过 16 KiB，请缩短后重试".into();
+            return;
+        }
+        self.editor.insert(text);
+        self.recall = None;
+        self.choice = 0;
+    }
+
+    fn input(&mut self, event: Event) -> Intent {
+        let key = match event {
+            Event::Paste(s) => {
+                let clean = super::super::clean(&s.replace("\r\n", "\n").replace('\r', "\n"))
+                    .replace('\t', "    ");
+                self.type_text(&clean);
+                return Intent::Wait;
+            }
+            Event::Key(key) => key,
+            _ => return Intent::Wait,
+        };
+        let ctrl = key.modifiers.contains(M::CONTROL);
+        let menu = self.menu();
+        let busy = self.busy.is_some();
+        self.hint.clear();
+        if !(ctrl && key.code == K::Char('c')) {
+            self.quit = None;
+        }
+        match key.code {
+            K::Esc if busy => return Intent::Stop,
+            K::Esc if !menu.is_empty() => {
+                self.editor = Editor::default();
+                self.choice = 0;
+            }
+            K::Esc => self.scroll = 0,
+            K::Char('c') if ctrl => {
+                if busy {
+                    return Intent::Stop;
+                }
+                if !self.editor.text().is_empty() {
+                    self.editor = Editor::default();
+                    self.recall = None;
+                } else if self
+                    .quit
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+                {
+                    return Intent::Quit;
+                } else {
+                    self.quit = Some(Instant::now());
+                    self.hint = "再按一次 Ctrl+C 退出".into();
+                }
+            }
+            K::Char('d') if ctrl && !busy && self.editor.text().is_empty() => return Intent::Quit,
+            K::BackTab if !busy => self.toggle(),
+            K::PageUp => self.scroll = self.scroll.saturating_add(self.page.max(1)),
+            K::PageDown => self.scroll = self.scroll.saturating_sub(self.page.max(1)),
+            K::Up | K::Down if !menu.is_empty() => {
+                self.choice =
+                    (self.choice + if key.code == K::Up { menu.len() - 1 } else { 1 }) % menu.len();
+            }
+            K::Up | K::Down => {
+                self.history_key(key.code == K::Down);
+                self.choice = 0;
+            }
+            K::Tab if !menu.is_empty() => self.complete(menu[self.choice % menu.len()].0),
+            K::Char('j') if ctrl => self.type_text("\n"),
+            K::Enter if key.modifiers.intersects(M::ALT | M::SHIFT) => self.type_text("\n"),
+            K::Enter if busy => self.hint = "草稿已保留，任务结束后按 Enter 发送".into(),
+            K::Enter => {
+                let input = if let Some(&(cmd, _)) = menu.get(self.choice % menu.len().max(1)) {
+                    if cmd == "/open" {
+                        self.complete(cmd);
+                        return Intent::Wait;
+                    }
+                    cmd.to_string()
+                } else {
+                    self.editor.text().trim().to_owned()
+                };
+                if input.is_empty() {
+                    return Intent::Wait;
+                }
+                self.choice = 0;
+                self.editor = Editor::default();
+                self.recall = None;
+                self.scroll = 0;
+                return Intent::Send(input);
+            }
+            _ => {
+                self.choice = 0;
+                self.recall = None;
+                self.editor.key(key);
+            }
+        }
+        Intent::Wait
+    }
+
+    fn complete(&mut self, cmd: &str) {
+        self.editor = Editor::new(&format!("{cmd} "));
+        self.choice = 0;
+        self.hint = if cmd == "/open" {
+            "输入 Git 项目的路径"
+        } else {
+            "Enter 执行"
+        }
+        .into();
+    }
+
+    pub async fn interact(&mut self, screen: &mut Screen) -> Result<()> {
+        match Profile::load(&self.home) {
+            Ok(Some(profile)) => self.profile = Some(profile),
+            result => {
+                let error = result.err().map_or_else(String::new, |e| format!("{e:#}"));
+                self.profile = setup::configure(screen, &self.home, None, error, false).await?;
+            }
+        }
+        loop {
+            screen.draw(|f| self.draw(f))?;
+            match self.input(screen.next().await?) {
+                Intent::Quit => break,
+                Intent::Send(input) => {
+                    if matches!(input.as_str(), "/exit" | "/quit") {
+                        break;
+                    }
+                    if let Err(e) = self.submit(screen, &input).await {
+                        self.rows.push(Message::Problem(format!("{e:#}")));
+                        if self.editor.text().is_empty() && !input.starts_with('/') {
+                            self.editor = Editor::new(&input);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    async fn configure(&mut self, screen: &mut Screen) -> Result<()> {
+        if let Some(profile) = setup::configure(
+            screen,
+            &self.home,
+            self.profile.as_ref(),
+            String::new(),
+            false,
+        )
+        .await?
+        {
+            if self
+                .profile
+                .as_ref()
+                .is_some_and(|p| p.config().endpoint().ok() != profile.config().endpoint().ok())
+            {
+                self.reset();
+                self.hint = "已切换服务，开始新的对话".into();
+            } else {
+                self.hint = "模型已就绪".into();
+            }
+            self.profile = Some(profile);
+        }
+        Ok(())
+    }
+
+    async fn submit(&mut self, screen: &mut Screen, input: &str) -> Result<()> {
+        if let Some(command) = input.strip_prefix('/') {
+            let (name, args) = command
+                .split_once(char::is_whitespace)
+                .unwrap_or((command, ""));
+            match name {
+                "new" | "clear" => self.reset(),
+                "mode" => self.toggle(),
+                "model" => self.configure(screen).await?,
+                "open" => {
+                    let path = args.trim();
+                    ensure!(!path.is_empty(), "用 /open 路径 打开 Git 项目");
+                    let dir = if let Some(s) = path.strip_prefix("~/") {
+                        PathBuf::from(env::var_os("HOME").context("HOME 未设置")?).join(s)
+                    } else {
+                        PathBuf::from(path)
+                    };
+                    self.project = Some(Project::open(&dir, &self.home)?);
+                    self.reset();
+                    self.hint = "项目已打开".into();
+                }
+                "demo" => {
+                    let project = self.repo()?.clone();
+                    self.rows.push(Message::Note(
+                        "离线演示 · 固定脚本修复分页错误，实际运行 Rust 测试".into(),
+                    ));
+                    self.execute(screen, Job::Demo(project), "").await?;
+                }
+                "help" => {
+                    let mut text="Enter 发送   Ctrl+J 换行   Shift+Tab 切换模式\n↑↓ 历史输入   PgUp / PgDn 翻页   Esc 中断   Ctrl+D 退出\n".to_string();
+                    for &(key, hint) in COMMANDS {
+                        text.push_str(&format!("\n{key:<10} {hint}"));
+                    }
+                    self.rows.push(Message::Note(text));
+                }
+                _ => bail!("未知命令 /{name}，输入 / 查看命令"),
+            }
+            return Ok(());
+        }
+        if self.profile.is_none() {
+            self.configure(screen).await?;
+            self.editor = Editor::new(input);
+            self.hint = "消息尚未发送，按 Enter 继续".into();
+            return Ok(());
+        }
+        let profile = self.profile.as_ref().unwrap();
+        let client = profile.client()?;
+        let history = self.history.clone();
+        let goal = input.to_owned();
+        let job = if let Some(project) = self.project.clone() {
+            Job::Task {
+                project,
+                client,
+                spec: NewTurn {
+                    goal,
+                    config: profile.config().clone(),
+                    history,
+                    draft: self.draft.clone(),
+                    mode: self.mode,
+                    check: None,
+                },
+            }
+        } else {
+            Job::Talk {
+                client,
+                history,
+                goal,
+            }
+        };
+        self.rows.push(Message::User(input.into()));
+        if self.previous.last().is_none_or(|v| v != input) {
+            self.previous.push(input.into());
+        }
+        self.execute(screen, job, input).await
+    }
+
+    fn repo(&self) -> Result<&Project> {
+        self.project
+            .as_ref()
+            .context("请先用 /open 路径 打开 Git 项目")
+    }
+
+    fn drain(&mut self, rx: &mut mpsc::UnboundedReceiver<Update>) {
+        let busy = self.busy.as_mut().unwrap();
+        while let Ok(update) = rx.try_recv() {
+            match update {
+                Update::Partial(text) => busy.partial.push_str(&text),
+                Update::Status(text) => {
+                    busy.label = text;
+                    busy.partial.clear();
+                }
+                Update::Row(Message::Answer(text)) => {
+                    busy.partial.clear();
+                    if !text.trim().is_empty() {
+                        self.rows.push(Message::Answer(text));
+                    }
+                }
+                Update::Row(msg) => self.rows.push(msg),
+            }
+        }
+    }
+
+    async fn execute(&mut self, screen: &mut Screen, job: Job, input: &str) -> Result<()> {
+        self.busy = Some(Busy {
+            label: "准备快照".into(),
+            start: Instant::now(),
+            partial: String::new(),
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (stop, cancel) = oneshot::channel();
+        let mut stop = Some(stop);
+        let future = job.run(tx, cancel);
+        tokio::pin!(future);
+        let mut clock = tokio::time::interval(Duration::from_millis(66));
+        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let result = loop {
+            self.drain(&mut rx);
+            screen.draw(|f| self.draw(f))?;
+            tokio::select! {
+                result=&mut future => break result,
+                event=screen.next()=>{
+                    if matches!(self.input(event?),Intent::Stop) && let Some(tx)=stop.take() {
+                        let _=tx.send(());
+                        self.hint="正在停止任务…".into();
+                    }
+                }
+                _=clock.tick()=>{}
+            }
+        };
+        self.drain(&mut rx);
+        self.busy = None;
+        match result? {
+            Outcome::Text(answer) => {
+                self.history.remember(input, &answer);
+                self.rows.push(Message::Answer(answer));
+            }
+            Outcome::Recorded(run) => self.finish(*run),
+            Outcome::Cancelled => self
+                .rows
+                .push(Message::Note("已中断，本轮未加入模型上下文".into())),
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, run: Summary) {
+        self.latest = Some(run.id.clone());
+        if run.mode != Mode::Demo
+            && let Some(text) = &run.answer
+        {
+            self.history.remember(&run.goal, text);
+        }
+        if run.mode == Mode::Propose {
+            self.draft = (run.tree != run.base).then(|| run.id.clone());
+        }
+        if let Some(reason) = &run.paused {
+            self.rows.push(Message::Problem(format!(
+                "{reason}\n任务 {} 已暂停 · /model 检查配置",
+                run.id
+            )));
+        } else if run.mode == Mode::Demo {
+            self.rows
+                .push(Message::Note("离线演示完成 · 此补丁不会写入项目".into()));
+        } else if run.mode == Mode::Propose && run.tree != run.base {
+            self.rows.push(Message::Note(format!(
+                "补丁 {} · 尚未应用 · 终端运行 flash diff {}",
+                run.id, run.id
+            )));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

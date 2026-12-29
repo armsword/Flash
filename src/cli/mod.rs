@@ -5,22 +5,25 @@ mod tui;
 mod web;
 
 use anyhow::{Context, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use flash::{
     model::Model,
     project::Project,
     review::Summary,
     run::{Direction, Driver, Log, Mode, Observer, State},
 };
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    io::{self, IsTerminal},
+    path::PathBuf,
+};
 pub use terminal::clean;
 
 #[derive(Parser)]
 #[command(
     name = "flash",
     version,
-    about = "Run a coding agent. Review the evidence. Keep your checkout.",
-    arg_required_else_help = true
+    about = "Start an interactive coding session, or run a single command."
 )]
 struct Cli {
     /// Select a Git checkout
@@ -29,7 +32,7 @@ struct Cli {
     #[command(flatten)]
     output: terminal::Progress,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -243,11 +246,22 @@ async fn watch(
 
 pub async fn run() -> Result<u8> {
     let cli = Cli::parse();
-    if matches!(cli.command, Command::Setup) {
+    let Some(command) = cli.command else {
+        if !io::stdin().is_terminal()
+            || !io::stdout().is_terminal()
+            || cli.output.json
+            || cli.output.events
+        {
+            Cli::command().print_help()?;
+            return Ok(0);
+        }
+        return tui::start(&cli.directory, home()?).await;
+    };
+    if matches!(command, Command::Setup) {
         return tui::setup(&home()?).await;
     }
     let project = Project::open(&cli.directory, &home()?)?;
-    match cli.command {
+    match command {
         Command::Setup => unreachable!(),
         Command::Run { task, coding } => {
             let (spec, model) = task.prepare(&project, Some(coding))?;
@@ -261,7 +275,7 @@ pub async fn run() -> Result<u8> {
         }
         Command::Apply(ref args) | Command::Undo(ref args) => {
             let id = project.resolve(Some(&args.id))?;
-            let apply = matches!(cli.command, Command::Apply(_));
+            let apply = matches!(command, Command::Apply(_));
             let direction = if apply {
                 Direction::Apply
             } else {

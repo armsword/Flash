@@ -1844,3 +1844,18 @@ fn loopback_fork_changes_models_without_sharing_the_previous_conversation() {
     assert_eq!(fixture.json(&["show", id])["run"], first);
     assert_eq!(fs::read_to_string(&file).unwrap(), "local drift");
 }
+
+#[test]
+fn no_command_with_pipes_prints_help_without_starting_a_session() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("unused");
+    let out = Command::new(env!("CARGO_BIN_EXE_flash"))
+        .current_dir(root.path())
+        .env("FLASH_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.contains("Usage: flash") && help.contains("setup"));
+    assert!(!help.contains('\u{1b}') && !home.exists());
+}

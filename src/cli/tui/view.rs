@@ -1,0 +1,210 @@
+use super::{
+    app::App,
+    style::*,
+    transcript::{self, span},
+};
+use flash::run::Mode;
+use ratatui::{Frame, layout::Rect, text::Line};
+use unicode_width::UnicodeWidthStr;
+
+impl App {
+    fn header(&self, f: &mut Frame<'_>, x: u16, w: u16) {
+        let name = self
+            .project
+            .as_ref()
+            .and_then(|p| p.root.file_name())
+            .map_or_else(|| "自由对话".into(), |s| s.to_string_lossy());
+        let model = self
+            .profile
+            .as_ref()
+            .map_or("未配置模型", |p| p.config().model.as_str());
+        let model = fit(model, w.saturating_sub(20).min(w / 2));
+        let end = x + w - model.width() as u16;
+        let title = fit(&name, end.saturating_sub(x + 15));
+        let line = Line::from(vec![
+            span("ϟ ", PEACH),
+            span("FLASH", MINT),
+            span("   /   ", LINE),
+            span(title, TEXT),
+        ]);
+        rich(f, x, 1, w, &line);
+        put(f, end, 1, w, &model, SOFT);
+        put(f, x, 2, w, &"─".repeat(w as usize), LINE);
+    }
+
+    fn welcome(&self, f: &mut Frame<'_>, rect: Rect) {
+        let tall = rect.height >= 12 && rect.width >= 48;
+        let w = rect.width.min(64);
+        let x = rect.x + (rect.width - w) / 2;
+        let y = rect.y + rect.height.saturating_sub(if tall { 11 } else { 5 }) / 2;
+        if tall {
+            brand(f, x, y);
+        }
+        let y = if tall { y + 7 } else { y };
+        let (title, subtitle, hint) = if self.profile.is_none() {
+            (
+                "先连接一个模型",
+                "输入 /model 完成配置，或用 /demo 查看离线演示。",
+                "/model   配置模型     /demo   运行演示",
+            )
+        } else if self.project.is_none() {
+            (
+                "想聊点什么？",
+                "当前没有打开项目，Flash 不会读取本地文件。",
+                "/open   打开 Git 项目     /model   切换模型",
+            )
+        } else {
+            (
+                "想在这个项目里做什么？",
+                "可以问代码问题，也可以直接描述要做的改动。",
+                "试试  帮我梳理这个项目的入口和调用关系",
+            )
+        };
+        put(f, x, y, w, title, bold(TEXT));
+        if y + 1 < rect.bottom() {
+            put(f, x, y + 1, w, subtitle, SOFT);
+        }
+        if y + 3 < rect.bottom() {
+            put(f, x, y + 3, w, hint, MUTED);
+        }
+    }
+
+    pub fn draw(&mut self, f: &mut Frame<'_>) {
+        if small(f, 12) {
+            return;
+        }
+        let area = f.area();
+        let w = (area.width - if area.width < 66 { 4 } else { 8 }).min(108);
+        let x = (area.width - w) / 2;
+        self.header(f, x, w);
+        let footer = area.height - 2;
+        self.input_width = w - 7;
+        let (lines, index, cursor) = self.editor.layout(self.input_width);
+        let rows = (lines.len().min((area.height / 4).min(7) as usize)) as u16;
+        let top = footer - rows - 2;
+        let menu = self.menu();
+        let count = menu.len().min(top.saturating_sub(5).min(7) as usize);
+        let end = top.saturating_sub(if menu.is_empty() { 1 } else { count as u16 + 1 });
+        let rect = Rect::new(x + 2, 3, w - 4, end.saturating_sub(3));
+        self.page = usize::from(rect.height.saturating_sub(1));
+        if self.rows.is_empty() && self.busy.is_none() {
+            if menu.is_empty() {
+                self.welcome(f, rect);
+            }
+        } else {
+            let mut rows = vec![];
+            for message in &self.rows {
+                transcript::row(&mut rows, message, rect.width);
+            }
+            if let Some(busy) = &self.busy
+                && !busy.partial.is_empty()
+            {
+                transcript::answer(&mut rows, &busy.partial, rect.width);
+            }
+            self.scroll = self
+                .scroll
+                .min(rows.len().saturating_sub(rect.height as usize));
+            let start = rows
+                .len()
+                .saturating_sub(rect.height as usize + self.scroll);
+            for (i, line) in rows
+                .iter()
+                .skip(start)
+                .take(rect.height as usize)
+                .enumerate()
+            {
+                rich(f, rect.x, rect.y + i as u16, rect.width, line);
+            }
+        }
+        let status = if !self.hint.is_empty() {
+            (self.hint.clone(), PEACH)
+        } else if let Some(b) = &self.busy {
+            let elapsed = b.start.elapsed();
+            let glyph = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+                [(elapsed.as_millis() / 85 % 10) as usize];
+            let label = if b.partial.is_empty() {
+                &b.label
+            } else {
+                "回复中"
+            };
+            (
+                format!("{glyph}  {label}   {}s   Esc 中断", elapsed.as_secs()),
+                MINT,
+            )
+        } else if self.scroll != 0 {
+            (format!("↑  距底部 {} 行   Esc 返回", self.scroll), MUTED)
+        } else if self.draft.is_some() {
+            ("●  有待审阅的补丁".into(), PEACH)
+        } else {
+            (String::new(), MUTED)
+        };
+        if menu.is_empty() {
+            put(f, x + 2, top - 1, w - 4, &status.0, status.1);
+        } else {
+            let selected = self.choice % menu.len();
+            let start = selected.saturating_sub(count.saturating_sub(1));
+            for (i, (key, description)) in menu.iter().enumerate().skip(start).take(count) {
+                let y = end + (i - start) as u16;
+                let on = i == selected;
+                if on {
+                    fill(f, Rect::new(x, y, w, 1), ACTIVE);
+                }
+                put(f, x + 2, y, 14, key, bold(if on { MINT } else { TEXT }));
+                put(
+                    f,
+                    x + 17,
+                    y,
+                    w - 18,
+                    description,
+                    if on { TEXT } else { MUTED },
+                );
+            }
+        }
+        fill(f, Rect::new(x, top, w, rows + 2), PANEL);
+        let mode = if self.project.is_none() {
+            "对话"
+        } else if self.mode == Mode::Ask {
+            "只读"
+        } else {
+            "编程"
+        };
+        let color = if mode == "只读" { BLUE } else { MINT };
+        for y in top..top + rows + 2 {
+            put(f, x, y, 1, "▎", color);
+        }
+        put(f, x + 2, top + 1, 2, "›", bold(color));
+        let start = index.saturating_sub(rows as usize - 1);
+        for (i, line) in lines.iter().skip(start).take(rows as usize).enumerate() {
+            put(f, x + 5, top + 1 + i as u16, self.input_width, line, TEXT);
+        }
+        if self.editor.text().is_empty() {
+            let hint = if self.busy.is_some() {
+                "可先写下下一条消息…"
+            } else if self.profile.is_none() {
+                "输入 /model 开始配置…"
+            } else {
+                "输入消息，或用 / 查看命令…"
+            };
+            put(f, x + 5, top + 1, self.input_width, hint, MUTED);
+        }
+        f.set_cursor_position((x + 5 + cursor, top + 1 + (index - start) as u16));
+        put(f, x + 2, footer, 5, mode, bold(color));
+        let hint = if !menu.is_empty() {
+            "↑↓ 选择   Enter 确认   Esc 返回"
+        } else if w < 65 {
+            "Enter 发送   / 命令"
+        } else if self.project.is_some() {
+            "Shift+Tab 切换   Ctrl+J 换行   / 命令   Enter 发送"
+        } else {
+            "Ctrl+J 换行   / 命令   Enter 发送"
+        };
+        put(
+            f,
+            x + w - 2 - (hint.width() as u16).min(w - 10),
+            footer,
+            w - 10,
+            hint,
+            MUTED,
+        );
+    }
+}
